@@ -1,0 +1,27 @@
+{# Selector rápido de mes/año compartido por calendario y tinaja.
+   Requiere en el contexto: current (mes visible) y meses_abrev (MESES_ABREV). #}
+<div class="month-nav">
+    <h3 class="month-title-heading">
+        <button type="button" class="month-title-btn" id="month-title-btn"
+                aria-haspopup="dialog" aria-expanded="false" aria-controls="month-picker">
+            <span id="month-title">{{ current.month_name }} {{ current.year }}</span>
+            <span class="month-title-chevron" aria-hidden="true">▾</span>
+        </button>
+    </h3>
+    <div class="month-picker" id="month-picker" role="dialog" aria-label="Elegir mes y año" hidden>
+        <div class="month-picker-year-row">
+            <button type="button" class="month-picker-year-nav" id="month-picker-year-prev"
+                    aria-label="Año anterior">←</button>
+            <input type="number" class="month-picker-year-input" id="month-picker-year"
+                   value="{{ current.year }}" inputmode="numeric" min="1" max="9999" step="1"
+                   aria-label="Año">
+            <button type="button" class="month-picker-year-nav" id="month-picker-year-next"
+                    aria-label="Año siguiente">→</button>
+        </div>
+        <div class="month-picker-grid" id="month-picker-grid">
+            {% for numero in range(1, 13) %}
+            <button type="button" class="month-picker-month" data-month="{{ numero }}">{{ meses_abrev[numero] }}</button>
+            {% endfor %}
+        </div>
+    </div>
+</div>

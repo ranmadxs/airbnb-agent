@@ -75,6 +75,9 @@ def _now_local():
 
 MESES_ES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
              'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+# Abreviaturas para la grilla del selector rápido (4 columnas en móvil).
+MESES_ABREV = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+                'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
 # Calendarios creados por admin: el logo se guarda como binario en MongoDB
 # (funciona en serverless sin disco escribible) y se sirve por
@@ -428,6 +431,17 @@ def logout():
 @app.route('/')
 def home():
     """Página principal."""
+    # v3.10.0: deep link desde ranking: /?year=2026&month=1.
+    # Si year/month faltan o son inválidos, se usa el mes actual.
+    now = _now_local()
+    year_param = request.args.get('year', type=int)
+    month_param = request.args.get('month', type=int)
+    if (year_param is not None and 1 <= year_param <= 9999
+            and month_param is not None and 1 <= month_param <= 12):
+        initial_year, initial_month = year_param, month_param
+    else:
+        initial_year, initial_month = now.year, now.month
+
     # v3.0.1: Respetar ?cal=... del query string para deep links
     # (ej. https://.../?cal=santiago_magno). Si está, filtramos los
     # eventos desde el render inicial. Si no, dejamos todos.
@@ -456,9 +470,8 @@ def home():
     pagos_inicial = []
     try:
         fn = getattr(db_service, 'obtener_pagos_arriendo_mes', None)
-        now_tmp = _now_local()
         if is_logged_in and callable(fn):
-            res_tmp = fn(now_tmp.year, now_tmp.month)
+            res_tmp = fn(initial_year, initial_month)
             pagos_inicial = res_tmp if isinstance(res_tmp, list) else []
     except Exception:
         pagos_inicial = []
@@ -490,9 +503,8 @@ def home():
 
     stats = airbnb_service.get_stats(events)
 
-    now = _now_local()
-    current = get_month_calendar(now.year, now.month)
-    arriendo, tinaja, _, _ = _calcular_ingresos_mes_reservas(events, now.year, now.month)
+    current = get_month_calendar(initial_year, initial_month)
+    arriendo, tinaja, _, _ = _calcular_ingresos_mes_reservas(events, initial_year, initial_month)
     ingresos_mes_actual = {'arriendo': arriendo, 'tinaja': tinaja, 'total': arriendo + tinaja}
 
     # Mapa calendario_id -> {nombre, thumbnail, logo, color} para mostrar el logo
@@ -517,6 +529,7 @@ def home():
                          events=events,
                          stats=stats,
                          current=current,
+                         meses_abrev=MESES_ABREV,
                          ingresos_mes_actual=ingresos_mes_actual,
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
@@ -817,6 +830,7 @@ def tinaja():
     return render_template('tinaja.html',
                          events=events_tinaja,
                          current=current,
+                         meses_abrev=MESES_ABREV,
                          ingresos_mes_actual=ingresos_mes_actual,
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
