@@ -1661,6 +1661,251 @@ header {
     color: var(--airbnb-dark);
 }
 
+/* Selector rápido de mes/año */
+.month-nav {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+}
+
+.month-title-heading {
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+}
+
+.month-title-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--airbnb-dark);
+    font: inherit;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.month-title-btn:hover {
+    background: var(--bg-secondary);
+}
+
+.month-title-btn:focus-visible {
+    outline: 3px solid rgba(255, 90, 95, 0.35);
+    outline-offset: 2px;
+}
+
+.month-title-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.month-title-chevron {
+    font-size: 0.62em;
+    color: var(--airbnb-light);
+    transition: transform 0.18s ease;
+}
+
+.month-title-btn[aria-expanded="true"] .month-title-chevron {
+    transform: rotate(180deg);
+}
+
+.month-picker {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 50;
+    width: 320px;
+    max-width: calc(100vw - 40px);
+    padding: 16px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+.month-picker[hidden] {
+    display: none;
+}
+
+.month-picker:not([hidden]) {
+    animation: month-picker-in 0.16s ease-out;
+}
+
+@keyframes month-picker-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, -6px);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+.month-picker-year-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.month-picker-year-nav {
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid var(--border-color);
+    border-radius: 50%;
+    background: var(--bg-primary);
+    color: var(--airbnb-dark);
+    font-size: 1.05em;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.month-picker-year-nav:hover {
+    border-color: var(--airbnb-red);
+    color: var(--airbnb-red);
+}
+
+.month-picker-year-nav:focus-visible {
+    outline: 3px solid rgba(255, 90, 95, 0.35);
+    outline-offset: 2px;
+}
+
+.month-picker-year-input {
+    width: 86px;
+    padding: 8px 4px;
+    border: 2px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-primary);
+    color: var(--airbnb-dark);
+    font: inherit;
+    /* 16px evita el zoom automático de iOS al enfocar inputs. */
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+.month-picker-year-input::-webkit-outer-spin-button,
+.month-picker-year-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.month-picker-year-input:focus {
+    outline: none;
+    border-color: var(--airbnb-red);
+    box-shadow: 0 0 0 3px rgba(255, 90, 95, 0.15);
+}
+
+.month-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.month-picker-month {
+    min-height: 44px;
+    padding: 4px 6px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background: var(--bg-secondary);
+    color: var(--airbnb-dark);
+    font: inherit;
+    font-size: 0.9em;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.month-picker-month:hover {
+    background: var(--bg-primary);
+    border-color: var(--airbnb-red);
+    color: var(--airbnb-red);
+}
+
+.month-picker-month.is-selected {
+    background: var(--airbnb-red);
+    border-color: var(--airbnb-red);
+    color: #ffffff;
+}
+
+.month-picker-month:focus-visible {
+    outline: 3px solid rgba(255, 90, 95, 0.35);
+    outline-offset: 2px;
+}
+
+.month-picker-month:active {
+    transform: scale(0.97);
+}
+
+@media (max-width: 640px) {
+    .month-title-btn {
+        padding: 6px 8px;
+    }
+
+    .month-picker {
+        width: min(340px, calc(100vw - 40px));
+        padding: 14px;
+    }
+}
+
+/* Pantallas de poca altura (ej. celular en horizontal): panel compacto
+   para que las 12 meses quepan sin quedar bajo el borde inferior. */
+@media (max-height: 560px) {
+    .month-picker {
+        padding: 12px;
+    }
+
+    .month-picker-year-row {
+        margin-bottom: 8px;
+    }
+
+    .month-picker-grid {
+        gap: 7px;
+    }
+
+    .month-picker-month {
+        min-height: 42px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .month-picker:not([hidden]) {
+        animation: none;
+    }
+
+    .month-title-chevron,
+    .month-title-btn,
+    .month-picker-year-nav,
+    .month-picker-month {
+        transition: none;
+    }
+
+    .month-picker-month:active {
+        transform: none;
+    }
+}
+
 .calendar-card {
     background: var(--bg-primary);
     border-radius: 16px;

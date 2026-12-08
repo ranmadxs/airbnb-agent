@@ -175,7 +175,7 @@
                     <button class="nav-btn" id="prev-btn" onclick="navegarMes(-1)">
                         <span class="nav-arrow">←</span>
                     </button>
-                    <h3 id="month-title">{{ current.month_name }} {{ current.year }}</h3>
+                    {% include '_month_picker.html' %}
                     <button class="nav-btn" id="next-btn" onclick="navegarMes(1)">
                         <span class="nav-arrow">→</span>
                     </button>
@@ -1268,11 +1268,10 @@
         // Ingresos por mes (misma fuente que API desempeño) - key: "year-month"
         let ingresosMesCache = { "{{ current.year }}-{{ current.month }}": {{ ingresos_mes_actual | tojson }} };
         
-        // Estado de navegación - inicia en mes actual
+        // Estado de navegación - inicia en mes actual.
+        // Sin límite de años: las flechas y el selector pueden ir a cualquier año.
         let currentYear = {{ current.year }};
         let currentMonth = {{ current.month }};
-        const minYear = {{ current.year }} - 1, minMonth = 1;
-        const maxYear = {{ current.year }} + 2, maxMonth = 12;
         
         // Variables para almacenar gastos del mes (para marcar en calendario)
         let gastosAguaMes = [];
@@ -1282,31 +1281,141 @@
         let gastosOtrosMes = [];
         let gastosElectricidadMes = [];
         
-        // Navegar entre meses
-        async function navegarMes(delta) {
-            currentMonth += delta;
-            if (currentMonth > 12) {
-                currentMonth = 1;
-                currentYear++;
-            } else if (currentMonth < 1) {
-                currentMonth = 12;
-                currentYear--;
-            }
-            
-            // Límites
-            if (currentYear < minYear || (currentYear === minYear && currentMonth < minMonth)) {
-                currentYear = minYear;
-                currentMonth = minMonth;
-                return;
-            }
-            if (currentYear > maxYear || (currentYear === maxYear && currentMonth > maxMonth)) {
-                currentYear = maxYear;
-                currentMonth = maxMonth;
-                return;
-            }
-            
-            await cargarMes(currentYear, currentMonth);
+        // Ir a un mes/año concreto (sin límite de años).
+        async function irAMes(year, month) {
+            if (!Number.isInteger(year) || year < 1 || year > 9999) return;
+            if (!Number.isInteger(month) || month < 1 || month > 12) return;
+            await cargarMes(year, month);
         }
+
+        // Navegar entre meses (las flechas siguen funcionando igual).
+        async function navegarMes(delta) {
+            let year = currentYear;
+            let month = currentMonth + delta;
+            if (month > 12) {
+                month = 1;
+                year++;
+            } else if (month < 1) {
+                month = 12;
+                year--;
+            }
+            await irAMes(year, month);
+        }
+
+        // ============================================================
+        // Selector rápido de mes/año
+        // ============================================================
+        const monthTitleBtn = document.getElementById('month-title-btn');
+        const monthPicker = document.getElementById('month-picker');
+        const monthPickerYearInput = document.getElementById('month-picker-year');
+
+        function sincronizarPicker(year = currentYear, month = currentMonth) {
+            if (!monthPicker) return;
+            if (monthPickerYearInput) monthPickerYearInput.value = year;
+            monthPicker.querySelectorAll('.month-picker-month').forEach(btn => {
+                const seleccionado = Number(btn.dataset.month) === month;
+                btn.classList.toggle('is-selected', seleccionado);
+                if (seleccionado) {
+                    btn.setAttribute('aria-current', 'true');
+                } else {
+                    btn.removeAttribute('aria-current');
+                }
+            });
+        }
+
+        function abrirPicker() {
+            if (!monthPicker) return;
+            sincronizarPicker();
+            monthPicker.hidden = false;
+            monthTitleBtn?.setAttribute('aria-expanded', 'true');
+        }
+
+        function cerrarPicker({ enfocarTitulo = false } = {}) {
+            if (!monthPicker || monthPicker.hidden) return;
+            monthPicker.hidden = true;
+            monthTitleBtn?.setAttribute('aria-expanded', 'false');
+            if (enfocarTitulo) monthTitleBtn?.focus();
+        }
+
+        function alternarPicker() {
+            if (!monthPicker) return;
+            if (monthPicker.hidden) abrirPicker();
+            else cerrarPicker();
+        }
+
+        function anioDelPicker() {
+            const year = Number.parseInt(monthPickerYearInput?.value, 10);
+            return Number.isInteger(year) && year >= 1 && year <= 9999 ? year : null;
+        }
+
+        function cambiarAnioPicker(delta) {
+            const actual = Number.parseInt(monthPickerYearInput?.value, 10);
+            const base = Number.isInteger(actual) ? actual : currentYear;
+            const nuevo = Math.min(9999, Math.max(1, base + delta));
+            if (monthPickerYearInput) monthPickerYearInput.value = nuevo;
+        }
+
+        async function elegirMes(month) {
+            const year = anioDelPicker();
+            if (year === null) {
+                if (monthPickerYearInput) {
+                    monthPickerYearInput.value = currentYear;
+                    monthPickerYearInput.focus();
+                }
+                return;
+            }
+            cerrarPicker();
+            await irAMes(year, month);
+            monthTitleBtn?.focus();
+        }
+
+        monthTitleBtn?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            alternarPicker();
+        });
+
+        document.getElementById('month-picker-year-prev')?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            cambiarAnioPicker(-1);
+        });
+
+        document.getElementById('month-picker-year-next')?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            cambiarAnioPicker(1);
+        });
+
+        monthPicker?.querySelectorAll('.month-picker-month').forEach(btn => {
+            btn.addEventListener('click', (event) => {
+                event.stopPropagation();
+                elegirMes(Number(btn.dataset.month));
+            });
+        });
+
+        monthPickerYearInput?.addEventListener('keydown', async (event) => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            const year = anioDelPicker();
+            if (year === null) return;
+            cerrarPicker();
+            await irAMes(year, currentMonth);
+            monthTitleBtn?.focus();
+        });
+
+        monthPickerYearInput?.addEventListener('blur', () => {
+            if (anioDelPicker() === null) monthPickerYearInput.value = currentYear;
+        });
+
+        document.addEventListener('click', (event) => {
+            if (!monthPicker || monthPicker.hidden) return;
+            if (monthPicker.contains(event.target) || monthTitleBtn?.contains(event.target)) return;
+            cerrarPicker();
+        });
+
+        document.addEventListener('keydown', (event) => {
+            if (event.key !== 'Escape' || !monthPicker || monthPicker.hidden) return;
+            event.preventDefault();
+            cerrarPicker({ enfocarTitulo: true });
+        });
         
         // ============================================================
 // v3.0.0: Filtros por calendario
@@ -1541,9 +1650,11 @@
             const overlay = document.getElementById('loading-overlay');
             const prevBtn = document.getElementById('prev-btn');
             const nextBtn = document.getElementById('next-btn');
+            cerrarPicker();
             if (overlay) overlay.style.display = 'flex';
             if (prevBtn) prevBtn.disabled = true;
             if (nextBtn) nextBtn.disabled = true;
+            if (monthTitleBtn) monthTitleBtn.disabled = true;
             try {
                 currentYear = year;
                 currentMonth = month;
@@ -1591,6 +1702,7 @@
                 if (overlay) overlay.style.display = 'none';
                 if (prevBtn) prevBtn.disabled = false;
                 if (nextBtn) nextBtn.disabled = false;
+                if (monthTitleBtn) monthTitleBtn.disabled = false;
             }
         }
         
@@ -1856,6 +1968,11 @@
         // Renderizar calendario
         function renderizarMes(data) {
             document.getElementById('month-title').textContent = `${data.month_name} ${data.year}`;
+            // Mantener el selector sincronizado sin pisar un año que el usuario
+            // esté escribiendo con el panel abierto.
+            if (monthPicker && monthPicker.hidden) {
+                sincronizarPicker(data.year, data.month);
+            }
             
             const grid = document.getElementById('calendar-grid');
             // Mantener headers

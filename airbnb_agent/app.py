@@ -75,6 +75,9 @@ def _now_local():
 
 MESES_ES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
              'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+# Abreviaturas para la grilla del selector rápido (4 columnas en móvil).
+MESES_ABREV = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
+                'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
 # Calendarios creados por admin: el logo se guarda como binario en MongoDB
 # (funciona en serverless sin disco escribible) y se sirve por
@@ -517,6 +520,7 @@ def home():
                          events=events,
                          stats=stats,
                          current=current,
+                         meses_abrev=MESES_ABREV,
                          ingresos_mes_actual=ingresos_mes_actual,
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
@@ -817,6 +821,7 @@ def tinaja():
     return render_template('tinaja.html',
                          events=events_tinaja,
                          current=current,
+                         meses_abrev=MESES_ABREV,
                          ingresos_mes_actual=ingresos_mes_actual,
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
