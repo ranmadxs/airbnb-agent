@@ -53,10 +53,10 @@
                             </div>
                         </div>
                         <div class="income-widget-mini tinaja">
-                            <div class="income-icon">🛁</div>
+                            <div class="income-icon">➕</div>
                             <div class="income-content">
                                 <span class="income-value" id="income-tinaja">+$0</span>
-                                <span class="income-label">Tinaja</span>
+                                <span class="income-label">Extras</span>
                             </div>
                         </div>
                     </div>
@@ -415,16 +415,18 @@
                                         <span class="price-value price-main">💰 ${{ "{:,.0f}".format(event.precio).replace(",", ".") }}</span>
                                         {% endif %}
                                         {% if event.extra_valor %}
-                                        <span class="price-value price-extra" title="{{ event.extra_concepto or 'Extra' }}">
-                                            ➕ {{ event.extra_concepto or 'Extra' }}: ${{ "{:,.0f}".format(event.extra_valor).replace(",", ".") }}
-                                            {% if event.extra_pago_confirmado %}<span class="pago-tinaja-ok" title="Tinaja pagada">✓</span>{% else %}<span class="pago-tinaja-pendiente" title="Tinaja pendiente de pago">⏳</span>{% endif %}
+                                        {% set extra = extra_meta(event.extra_concepto) %}
+                                        <span class="price-value price-extra" title="{{ extra.label }}">
+                                            ➕ {{ extra.label }}: ${{ "{:,.0f}".format(event.extra_valor).replace(",", ".") }} {{ extra.emoji }}
+                                            {% if event.extra_pago_confirmado %}<span class="pago-tinaja-ok" title="Pago confirmado">✓</span>{% else %}<span class="pago-tinaja-pendiente" title="Pago pendiente">⏳</span>{% endif %}
                                         </span>
                                         {% endif %}
                                     </div>
                                     {% endif %}
                                 {% elif event.extra_valor %}
+                                {% set extra = extra_meta(event.extra_concepto) %}
                                 <div class="price-row">
-                                    <span class="price-value price-extra-reserved">🛁 Tinaja Reservada</span>
+                                    <span class="price-value price-extra-reserved">{{ extra.emoji }} {{ extra.reservado }}</span>
                                 </div>
                                 {% endif %}
                                 {% endif %}
@@ -715,7 +717,12 @@
                 <div class="form-row">
                     <div class="form-group half">
                         <label>➕ Extra concepto</label>
-                        <input type="text" id="reserva-extra-concepto" name="extra_concepto" placeholder="Ej: Tinaja">
+                        <select id="reserva-extra-concepto-tipo">
+                            <option value="tinaja">Tinaja</option>
+                            <option value="estacionamiento">Estacionamiento</option>
+                            <option value="otro">Otro</option>
+                        </select>
+                        <input type="text" id="reserva-extra-concepto-otro" placeholder="Escribe el concepto" style="display: none; margin-top: 8px;">
                     </div>
                     <div class="form-group half">
                         <label>➕ Extra valor (CLP)</label>
@@ -725,7 +732,7 @@
                 <div class="form-group checkbox-group" id="reserva-extra-pago-group">
                     <label>
                         <input type="checkbox" id="reserva-extra-pago-confirmado" name="extra_pago_confirmado">
-                        Pago confirmado (Tinaja)
+                        <span id="reserva-extra-pago-label">Pago confirmado (Tinaja)</span>
                     </label>
                 </div>
                 
@@ -1957,7 +1964,7 @@
             if (incomeArriendo) incomeArriendo.textContent = '+$' + ingresoArriendo.toLocaleString('es-CL');
             if (incomeTinaja) incomeTinaja.textContent = '+$' + ingresoTinaja.toLocaleString('es-CL');
             
-            // Total de ingresos (arriendo + tinaja)
+            // Total de ingresos (arriendo + extras)
             const totalIngresos = ingresoArriendo + ingresoTinaja;
             if (incomeTotal) incomeTotal.textContent = '+$' + totalIngresos.toLocaleString('es-CL');
 
@@ -2277,7 +2284,7 @@
 
             // Suma de arriendos por día (globito verde): si varios arriendos
             // pintan burbuja de precio el mismo día, se muestra UNA con el total.
-            // Suma de tinajas por día (globito azul): mismo criterio con extra_valor.
+            // Suma de extras por día (globito azul): mismo criterio con extra_valor.
             // Todo sale de `events` (ya filtrado por calendario) así que respeta filtros.
             const sumaVerdePorDia = new Map(); // dia -> {total, nombres:[], proporcional}
             const gruposVerdePintados = new Set();
@@ -2310,8 +2317,8 @@
                         g.proporcional = g.proporcional || esProp;
                         g.nombres.push(`${event.nombre_huesped || event.summary || '?'} $${muestra.toLocaleString('es-CL')}`);
                     }
-                    // Azul (tinaja/extra): se suma igual que el verde, incluso
-                    // si el arriendo es 0 (ej. solo tinaja reservada).
+                    // Azul (extra): se suma igual que el verde, incluso
+                    // si el arriendo es 0 (ej. solo un extra reservado).
                     const extraMuestra = esProp ? Math.round((event.extra_valor || 0) * prop) : (event.extra_valor || 0);
                     if (isAdmin && extraMuestra > 0) {
                         if (!sumaAzulPorDia.has(diaBurbuja)) {
@@ -2387,7 +2394,7 @@
                         if (esCache) cell.classList.add('from-cache');
 
                         // Burbujas de precio (solo admin): verde (arriendo) a la
-                        // izquierda de la azul (tinaja). Apiladas solo si el
+                        // izquierda de la azul (extra). Apiladas solo si el
                         // día es de un evento de 1 día. Las tiras identifican.
                         if (isAdmin && !cell.querySelector(':scope > .day-prices')) {
                             const gv = sumaVerdePorDia.get(dateStr);
@@ -2533,6 +2540,43 @@
         // ============================================================
         // MODAL DE RESERVA
         // ============================================================
+
+        function extraTipoDesdeConcepto(concepto) {
+            const norm = (concepto || '').trim().toLowerCase();
+            if (!norm || norm === 'tinaja') return 'tinaja';
+            if (norm === 'estacionamiento') return 'estacionamiento';
+            return 'otro';
+        }
+
+        function extraConceptoActual() {
+            const tipo = document.getElementById('reserva-extra-concepto-tipo').value;
+            if (tipo === 'otro') {
+                return document.getElementById('reserva-extra-concepto-otro').value.trim();
+            }
+            return tipo === 'estacionamiento' ? 'Estacionamiento' : 'Tinaja';
+        }
+
+        function actualizarExtraConceptoUI() {
+            const select = document.getElementById('reserva-extra-concepto-tipo');
+            const otro = document.getElementById('reserva-extra-concepto-otro');
+            const label = document.getElementById('reserva-extra-pago-label');
+            const esOtro = select.value === 'otro';
+            otro.style.display = esOtro ? 'block' : 'none';
+            otro.required = esOtro;
+            const conceptoLabel = esOtro
+                ? (otro.value.trim() || 'Otro')
+                : (select.value === 'estacionamiento' ? 'Estacionamiento' : 'Tinaja');
+            if (label) label.textContent = `Pago confirmado (${conceptoLabel})`;
+            actualizarLinkPagoTinaja();
+        }
+
+        function setExtraConcepto(concepto) {
+            const tipo = extraTipoDesdeConcepto(concepto);
+            document.getElementById('reserva-extra-concepto-tipo').value = tipo;
+            const otro = document.getElementById('reserva-extra-concepto-otro');
+            otro.value = tipo === 'otro' ? (concepto || '').trim() : '';
+            actualizarExtraConceptoUI();
+        }
         
         function populateModalForm(data) {
             document.getElementById('reserva-id').value = data.id;
@@ -2551,7 +2595,7 @@
             document.getElementById('reserva-mascotas').value = data.mascotas || 0;
             document.getElementById('reserva-notas').value = data.notas || '';
             document.getElementById('reserva-precio').value = data.precio || '';
-            document.getElementById('reserva-extra-concepto').value = data.extra_concepto || '';
+            setExtraConcepto(data.extra_concepto || '');
             document.getElementById('reserva-extra-valor').value = data.extra_valor || '';
             document.getElementById('reserva-extra-pago-confirmado').checked = !!data.extra_pago_confirmado;
             document.getElementById('reserva-comuna').value = data.comuna || '';
@@ -2666,7 +2710,7 @@
             document.getElementById('reserva-end').value = '';
             document.getElementById('reserva-url-link').style.display = 'none';
             document.getElementById('reserva-codigo').value = 'RES-' + new Date().toISOString().slice(0,10).replace(/-/g,'') + new Date().toTimeString().slice(0,5).replace(':','');
-            actualizarLinkPagoTinaja();
+            setExtraConcepto('');
             btnEliminar.style.display = 'none';
             document.getElementById('btn-cancelar-reserva').style.display = 'none';
             title.textContent = 'Nueva Reserva/Bloqueo';
@@ -2782,7 +2826,12 @@
             const codigo = (document.getElementById('reserva-codigo').value || '').trim();
             const linkDiv = document.getElementById('reserva-link-pago');
             const linkEl = document.getElementById('reserva-link-pago-url');
-            if (codigo && isAdmin) {
+            // El link público sólo aplica a Tinaja: no debe aparecer para
+            // Estacionamiento ni para un concepto libre. Se usa el tipo
+            // seleccionado en el formulario, no el texto tipeado.
+            const tipoSeleccionado = document.getElementById('reserva-extra-concepto-tipo').value;
+            const esTinaja = tipoSeleccionado === 'tinaja';
+            if (codigo && isAdmin && esTinaja) {
                 const url = window.location.origin + '/reservatinaja/' + encodeURIComponent(codigo);
                 linkEl.href = url;
                 linkEl.textContent = '🔗 Abrir link de pago Tinaja';
@@ -2800,6 +2849,8 @@
         }
 
         document.getElementById('reserva-codigo')?.addEventListener('input', actualizarLinkPagoTinaja);
+        document.getElementById('reserva-extra-concepto-tipo')?.addEventListener('change', actualizarExtraConceptoUI);
+        document.getElementById('reserva-extra-concepto-otro')?.addEventListener('input', actualizarExtraConceptoUI);
 
         // Auto-extraer código de reserva al pegar URL (Airbnb ?code= o último segmento)
         document.getElementById('reserva-url').addEventListener('input', function() {
@@ -2981,6 +3032,13 @@
         
         async function guardarReserva(e) {
             e.preventDefault();
+
+            const tipoExtra = document.getElementById('reserva-extra-concepto-tipo').value;
+            const otroExtra = document.getElementById('reserva-extra-concepto-otro').value.trim();
+            if (tipoExtra === 'otro' && !otroExtra) {
+                alert('Escribe el concepto del extra');
+                return;
+            }
             
             const data = {
                 id: document.getElementById('reserva-id').value,
@@ -2999,7 +3057,7 @@
                 mascotas: parseInt(document.getElementById('reserva-mascotas').value) || 0,
                 notas: document.getElementById('reserva-notas').value,
                 precio: parseInt(document.getElementById('reserva-precio').value) || 0,
-                extra_concepto: document.getElementById('reserva-extra-concepto').value,
+                extra_concepto: extraConceptoActual(),
                 extra_valor: parseInt(document.getElementById('reserva-extra-valor').value) || 0,
                 extra_pago_confirmado: document.getElementById('reserva-extra-pago-confirmado').checked,
                 comuna: document.getElementById('reserva-comuna').value,

@@ -245,7 +245,7 @@
             {% endif %}
             
             <form method="POST" id="reserva-form">
-                <input type="hidden" name="reserva_id" value="{{ str(reserva._id) if reserva else '' }}">
+                <input type="hidden" name="reserva_id" value="{{ reserva._id if reserva else '' }}">
                 
                 <div class="form-group">
                     <label>
@@ -335,7 +335,12 @@
                 <div class="form-row">
                     <div class="form-group">
                         <label>➕ Extra concepto</label>
-                        <input type="text" name="extra_concepto" value="{{ reserva.extra_concepto if reserva and reserva.extra_concepto else '' }}" placeholder="Ej: Tinaja">
+                        <select name="extra_concepto_tipo" id="extra-concepto-tipo">
+                            <option value="tinaja" {% if extra.tipo == 'tinaja' %}selected{% endif %}>Tinaja</option>
+                            <option value="estacionamiento" {% if extra.tipo == 'estacionamiento' %}selected{% endif %}>Estacionamiento</option>
+                            <option value="otro" {% if extra.tipo == 'otro' %}selected{% endif %}>Otro</option>
+                        </select>
+                        <input type="text" name="extra_concepto_otro" id="extra-concepto-otro" value="{{ extra_otro }}" placeholder="Escribe el concepto" style="margin-top: 8px;{% if extra.tipo != 'otro' %} display: none;{% endif %}">
                     </div>
                     <div class="form-group">
                         <label>➕ Extra valor (CLP)</label>
@@ -345,7 +350,7 @@
                 <div class="form-group checkbox-group">
                     <label>
                         <input type="checkbox" name="extra_pago_confirmado" {{ 'checked' if reserva and reserva.extra_pago_confirmado else '' }}>
-                        Pago confirmado (Tinaja)
+                        <span id="extra-concepto-pago-label">Pago confirmado ({{ extra.label }})</span>
                     </label>
                 </div>
                 
@@ -425,6 +430,24 @@
         
         endInput.addEventListener('change', calcularNoches);
         calcularNoches();
+
+        const extraTipoSelect = document.getElementById('extra-concepto-tipo');
+        const extraOtroInput = document.getElementById('extra-concepto-otro');
+        const extraPagoLabel = document.getElementById('extra-concepto-pago-label');
+
+        function actualizarExtraUI() {
+            const esOtro = extraTipoSelect.value === 'otro';
+            extraOtroInput.style.display = esOtro ? 'block' : 'none';
+            extraOtroInput.required = esOtro;
+            const concepto = esOtro
+                ? (extraOtroInput.value.trim() || 'Otro')
+                : extraTipoSelect.options[extraTipoSelect.selectedIndex].text;
+            extraPagoLabel.textContent = `Pago confirmado (${concepto})`;
+        }
+
+        extraTipoSelect.addEventListener('change', actualizarExtraUI);
+        extraOtroInput.addEventListener('input', actualizarExtraUI);
+        actualizarExtraUI();
         
         function eliminarReserva() {
             if (confirm('¿Estás seguro de eliminar esta reserva?')) {

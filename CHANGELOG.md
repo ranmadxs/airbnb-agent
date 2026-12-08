@@ -1,3 +1,12 @@
+## [3.11.0] - 2026-12-08
+### Added
+- Extra concepto dinámico en reservas: selector **Tinaja / Estacionamiento / Otro** (con texto libre al elegir Otro) en el modal del calendario y en la página de edición. El Calendario de Ocupación muestra concepto, emoji y valor para admin (`➕ Estacionamiento: $5.000 🚗`); el público ve `🚗 Estacionamiento reservado` sin montos.
+- El link público de pago Tinaja solo aparece cuando el extra seleccionado es Tinaja.
+
+### Fixed
+- `/tinaja` y `/api/month/tinaja` solo incluyen extras Tinaja; Estacionamiento u Otro ya no se mezclan con el flujo público de Tinaja.
+- `/reservatinaja` no considera reservada una tinaja cuando el extra es Estacionamiento/Otro, y la confirmación de pago ya no pisa otros extras.
+
 ## [3.10.0] - 2026-12-08
 ### Added
 - Selector rápido de mes/año en el calendario principal y en Tinaja: al tocar el título del mes se abre un panel con año editable (o flechas) y grilla de 12 meses abreviados. Las flechas ← → siguen funcionando y ya no tienen tope de años. Cierre con clic fuera o Escape; adaptado a móvil (4 columnas, botones de 44 px y panel compacto en horizontal).
