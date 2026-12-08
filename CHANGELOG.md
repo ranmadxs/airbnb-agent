@@ -1,6 +1,7 @@
 ## [3.10.0] - 2026-12-08
 ### Added
 - Selector rápido de mes/año en el calendario principal y en Tinaja: al tocar el título del mes se abre un panel con año editable (o flechas) y grilla de 12 meses abreviados. Las flechas ← → siguen funcionando y ya no tienen tope de años. Cierre con clic fuera o Escape; adaptado a móvil (4 columnas, botones de 44 px y panel compacto en horizontal).
+- Ranking: cada mes del top (Anual y Global) es clicable y abre el calendario directamente en ese mes (`/?year=YYYY&month=M`), con flecha de affordance y foco visible.
 
 ## [3.9.0] - 2026-10-13
 ### Added

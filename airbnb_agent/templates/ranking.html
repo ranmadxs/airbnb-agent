@@ -22,6 +22,11 @@
         .ranking-card h3 { margin: 0 0 12px 0; }
         .ranking-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f3f4f6; }
         .ranking-row:last-child { border-bottom: none; }
+        .ranking-row-link { color: inherit; text-decoration: none; padding-left: 8px; padding-right: 8px; border-radius: 10px; transition: background 0.15s ease; }
+        .ranking-row-link:hover { background: #f9fafb; }
+        .ranking-row-link:active { background: #f3f4f6; }
+        .ranking-row-link:focus-visible { outline: 3px solid rgba(29,78,216,0.3); outline-offset: 2px; }
+        .ranking-arrow { margin-left: auto; color: #9ca3af; font-size: 1.2em; flex-shrink: 0; }
         .ranking-pos { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; background: #F3F4F6; border: 2px solid #E5E7EB; flex-shrink: 0; position: relative; }
         .ranking-pos.copa-oro { background: linear-gradient(135deg,#FFD700,#B8860B); color: white; border-color: #B8860B; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
         .ranking-pos.copa-plata { background: linear-gradient(135deg,#E5E7EB,#9CA3AF); color: white; border-color: #9CA3AF; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
@@ -117,8 +122,12 @@ function posHtml(i){
     if (i < 3) return `<div class="ranking-copa ${posClass(i)}"><span class="copa-emoji">🏆</span><span class="copa-num">${i+1}</span></div>`;
     return `<div class="ranking-pos">${i+1}</div>`;
 }
-function rowTop(nombre, vals, i){
-    return `<div class="ranking-row">${posHtml(i)}<div class="ranking-info"><span class="ranking-name">${esc(nombre)}</span><span class="ranking-vals">${vals}</span></div></div>`;
+function rankingMesHref(m){
+    return `/?year=${encodeURIComponent(m.anio)}&month=${encodeURIComponent(m.mes)}`;
+}
+function rowTopMes(m, i){
+    const nombre = `${m.nombre_mes} ${m.anio}`;
+    return `<a class="ranking-row ranking-row-link" href="${rankingMesHref(m)}" title="Ver ${esc(nombre)} en el calendario">${posHtml(i)}<div class="ranking-info"><span class="ranking-name">${esc(nombre)}</span><span class="ranking-vals">${rowVals(m.ingresos, m.gastos, m.neto)}</span></div><span class="ranking-arrow" aria-hidden="true">→</span></a>`;
 }
 function rowTopHtml(nombreHtml, vals, i){
     return `<div class="ranking-row">${posHtml(i)}<div class="ranking-info"><span class="ranking-name">${nombreHtml}</span><span class="ranking-vals">${vals}</span></div></div>`;
@@ -136,7 +145,7 @@ async function loadAnual(){
     document.getElementById('year-label').textContent = d.year;
     document.getElementById('clientes-year').textContent = d.year;
     const meses = document.getElementById('ranking-meses');
-    meses.innerHTML = (d.meses_top||[]).map((m,i)=>rowTop(`${m.nombre_mes} ${m.anio}`, rowVals(m.ingresos, m.gastos, m.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
+    meses.innerHTML = (d.meses_top||[]).map((m,i)=>rowTopMes(m, i)).join('') || '<div class="ranking-empty">Sin datos</div>';
     document.getElementById('ranking-calendarios').innerHTML = (d.calendarios_top||[]).map((c,i)=>rowTopHtml(`${logoImg(c.calendario_id, 'cal-logo')} ${esc(c.nombre)}`, rowVals(c.ingresos, c.gastos, c.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
     document.getElementById('ranking-clientes').innerHTML = (d.clientes_top||[]).map((c,i)=>{
         const widgets = (c.reservas||[]).map(fechaWidget).join('');
@@ -150,7 +159,7 @@ async function loadGlobal(){
     if(res.status===401){ return; }
     const d = await res.json();
     if (loading) loading.classList.add('hidden');
-    document.getElementById('ranking-global-meses').innerHTML = (d.meses_top||[]).map((m,i)=>rowTop(`${m.nombre_mes} ${m.anio}`, rowVals(m.ingresos, m.gastos, m.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
+    document.getElementById('ranking-global-meses').innerHTML = (d.meses_top||[]).map((m,i)=>rowTopMes(m, i)).join('') || '<div class="ranking-empty">Sin datos</div>';
     document.getElementById('ranking-global-est').innerHTML = (d.establecimientos_top||[]).map((c,i)=>rowTopHtml(`${logoImg(c.calendario_id, 'cal-logo')} ${esc(c.nombre)}`, rowVals(c.ingresos, c.gastos, c.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
 }
 document.getElementById('year-prev').onclick = ()=>{ rankingYear--; loadAnual(); };
