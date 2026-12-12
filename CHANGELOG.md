@@ -1,3 +1,7 @@
+## [3.11.3] - 2026-12-12
+### Fixed
+- Calendario: un extra con concepto (por ejemplo **Estacionamiento**) ahora se muestra también cuando su valor es **$0**, tanto en la vista admin como en la pública. Antes se ocultaba como si no existiera.
+
 ## [3.11.2] - 2026-12-11
 ### Fixed
 - Total del Mes: ahora muestra una estrella por cada **$200.000** de beneficio neto (antes una por cada $100.000).
