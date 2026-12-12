@@ -2196,7 +2196,9 @@
                 // se muestra solo el nombre, centrado.
                 const soloNombre = isAdmin && !f.der && f.anchoCelda > 0
                     && (f.anchoCelda - fijo) < 30;
-                const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1).toLowerCase();
+                // Preservar las mayúsculas del apellido; solo normalizar la
+                // primera letra si el nombre viene en minúsculas.
+                const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1);
                 let counts = '';
                 if (per > 1 || ma > 0) {
                     if (per > 0) counts += `<span class="p-count">${per}👤</span>`;
