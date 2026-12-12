@@ -2403,8 +2403,8 @@ header {
     z-index: 3;
 }
 .day-cell.multi-band .pill.label-largo .pill-name {
-    overflow: visible;
-    text-overflow: clip;
+    overflow: hidden;
+    text-overflow: ellipsis;
     max-width: 220px;
     flex-shrink: 0;
 }
@@ -2413,6 +2413,18 @@ header {
     .day-cell.multi-band .pill.label-largo .pill-name {
         max-width: 140px;
     }
+}
+/* Reserva de un solo día en celda angosta: el nombre es lo importante.
+   Sin logo ni conteos, ocupa el ancho completo de la tira. */
+.day-cell.multi-band .pill.pill-solo-nombre {
+    justify-content: center;
+    gap: 0;
+    padding: 0 4px;
+}
+.day-cell.multi-band .pill.pill-solo-nombre .pill-name {
+    flex: 1 1 auto;
+    max-width: none;
+    text-align: center;
 }
 /* Guardarraíl: nada dentro de la tarjeta ensancha la página. */
 .calendar-card {

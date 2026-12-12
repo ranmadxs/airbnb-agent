@@ -1,3 +1,7 @@
+## [3.11.1] - 2026-12-11
+### Fixed
+- Calendario: el admin ve el nombre del huésped también en móvil. Si la tira continúa, la etiqueta usa el ancho de los días siguientes; si es de un solo día en una celda angosta, muestra solo el nombre. El layout se recalcula cuando cambia el ancho de la grilla.
+
 ## [3.11.0] - 2026-12-08
 ### Added
 - Extra concepto dinámico en reservas: selector **Tinaja / Estacionamiento / Otro** (con texto libre al elegir Otro) en el modal del calendario y en la página de edición. El Calendario de Ocupación muestra concepto, emoji y valor para admin (`➕ Estacionamiento: $5.000 🚗`); el público ve `🚗 Estacionamiento reservado` sin montos.
