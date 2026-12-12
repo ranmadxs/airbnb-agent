@@ -718,21 +718,22 @@
                     <div class="form-group half">
                         <label>➕ Extra concepto</label>
                         <select id="reserva-extra-concepto-tipo">
+                            <option value="ninguno">Ninguno</option>
                             <option value="tinaja">Tinaja</option>
                             <option value="estacionamiento">Estacionamiento</option>
                             <option value="otro">Otro</option>
                         </select>
-                        <input type="text" id="reserva-extra-concepto-otro" placeholder="Escribe el concepto" style="display: none; margin-top: 8px;">
+                        <input type="text" id="reserva-extra-concepto-otro" placeholder="Escribe el concepto" maxlength="60" style="display: none; margin-top: 8px;">
                     </div>
-                    <div class="form-group half">
+                    <div class="form-group half" id="reserva-extra-valor-group">
                         <label>➕ Extra valor (CLP)</label>
                         <input type="number" id="reserva-extra-valor" name="extra_valor" min="0" placeholder="Ej: 20000" inputmode="numeric">
                     </div>
                 </div>
-                <div class="form-group checkbox-group" id="reserva-extra-pago-group">
+                <div class="form-group checkbox-group" id="reserva-extra-pago-group" style="display: none;">
                     <label>
                         <input type="checkbox" id="reserva-extra-pago-confirmado" name="extra_pago_confirmado">
-                        <span id="reserva-extra-pago-label">Pago confirmado (Tinaja)</span>
+                        <span id="reserva-extra-pago-label">Pago confirmado (Ninguno)</span>
                     </label>
                 </div>
                 
@@ -1270,6 +1271,10 @@
         // devuelve los eventos filtrados por el calendario activo. Antes era
         // const y la grilla siempre pintaba sobre el set completo (sin filtrar).
         let events = {{ events | tojson }};
+        // Layout uniforme de tiras para el mes visible (alto, pitch y carriles).
+        // Se calcula una vez por render para que la misma reserva no cambie
+        // de grosor ni de altura entre días.
+        let layoutBandasMes = null;
         const isAdmin = {{ 'true' if is_logged_in else 'false' }};
         const todayStr = '{{ today }}';
         // Ingresos por mes (misma fuente que API desempeño) - key: "year-month"
@@ -2029,86 +2034,138 @@
             return ev.id || (ev.start + '_' + ev.end + '_' + (ev.calendario_id || ev.source));
         }
 
-        // Fila inline de un evento dentro de la celda (modo expandido / botón +).
-        // Incluye el logo redondo de la propiedad (o dot de color si no hay logo).
-        function construirFilaEventoDia(ev) {
-            const row = document.createElement('div');
-            row.className = 'day-event-row';
-            row.dataset.source = ev.source || 'unknown';
-            row.dataset.calendarioId = ev.calendario_id || '';
-            row.dataset.eventId = eventIdDe(ev);
-            const nombreCalRow = calendariosDisponibles.find(c => c.calendario_id === (ev.calendario_id || ''))?.nombre || '';
-            const nombre = (ev.nombre_huesped || nombreCalRow.split(' ')[0] || '?').substring(0, 12);
-            const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1).toLowerCase();
-            const totalPersonas = (ev.adultos || 0) + (ev.ninos || 0);
-            const precio = isAdmin && ev.precio ? `$${(ev.precio || 0).toLocaleString('es-CL')}` : '';
-            const evLogo = calLogoUrl(calendariosImagenes[ev.calendario_id || ''] || {});
-            row.innerHTML = `
-                ${evLogo ? `<img class="day-event-logo" src="${evLogo}" alt="" loading="lazy" onerror="this.remove()">` : '<span class="day-event-dot"></span>'}
-                <span class="day-event-name">${ini}${totalPersonas > 1 ? ` +${totalPersonas - 1}` : ''}</span>
-                ${precio ? `<span class="day-event-price">${precio}</span>` : ''}
-            `;
-            row.title = `${ev.nombre_huesped || ''} — ${ev.calendario_id || ev.source || ''}`;
-            return row;
+        // Semana Lu-Do que contiene `dia` (clave estable para carriles).
+        function inicioSemana(dia) {
+            const d = new Date(dia + 'T00:00:00');
+            const dow = (d.getDay() + 6) % 7; // 0 = lunes, 6 = domingo
+            d.setDate(d.getDate() - dow);
+            return formatDate(d);
         }
 
-        // Píldora de un evento: color de su calendario.
-        // Las píldoras del mismo evento en días seguidos forman UNA tira
-        // continua: logo+nombre solo al inicio, resto limpio; al terminar,
-        // la tira se acorta a 3/4 del día (clase fin) con el mismo grosor
-        // para que se lea como terminación y no como franja rota.
-        // Carril vertical estable por fila semanal (Lu-Do): el mismo evento
-        // va siempre a la misma altura, compartido o solo el día.
-        // Coloreo greedy por (start, id) sobre rangos de tira [start, end].
-        function carrilEnFila(ev, dia) {
-            const d = new Date(dia + 'T00:00:00');
-            const dow = (d.getDay() + 6) % 7;
-            const lun = new Date(d); lun.setDate(lun.getDate() - dow);
-            const dom = new Date(lun); dom.setDate(dom.getDate() + 6);
-            const ini = formatDate(lun), fin = formatDate(dom);
-            const enFila = events
+        function eventosReservadosEnRango(ini, fin) {
+            return events
                 .filter(e => e.estado === 'reservado' && e.source !== 'arriendo')
                 .filter(e => (e.start || '') <= fin && (e.end || '') >= ini)
                 .sort(compararPorFiltro);
+        }
+
+        // Orden cronológico para asignar carriles. No sirve el orden visual
+        // por calendario: el greedy necesita ver los inicios en orden, si no
+        // dos reservas solapadas pueden terminar en el mismo carril.
+        function compararPorInicio(a, b) {
+            if (a.start < b.start) return -1;
+            if (a.start > b.start) return 1;
+            if (a.end < b.end) return -1;
+            if (a.end > b.end) return 1;
+            const ia = eventIdDe(a), ib = eventIdDe(b);
+            return ia < ib ? -1 : ia > ib ? 1 : 0;
+        }
+
+        // Coloreo greedy cronológico sobre rangos de tira [start, end].
+        function asignarCarriles(enFila) {
             const finPorCarril = [];
             const carril = new Map();
             const solapa = (a, b) => a.start <= b.end && b.start <= a.end;
-            enFila.forEach(e => {
+            enFila.slice().sort(compararPorInicio).forEach(e => {
                 let c = 0;
                 while (c < finPorCarril.length && solapa(e, finPorCarril[c])) c++;
                 carril.set(eventIdDe(e), c);
                 finPorCarril[c] = e;
             });
+            return { carril, total: finPorCarril.length };
+        }
+
+        // Carril vertical estable por fila semanal (Lu-Do): el mismo evento
+        // va siempre a la misma altura, compartido o solo el día.
+        function carrilEnFila(ev, dia) {
+            const ini = inicioSemana(dia);
+            const fin = sumarDias(ini, 6);
+            const { carril } = asignarCarriles(eventosReservadosEnRango(ini, fin));
             return carril.get(eventIdDe(ev)) ?? 0;
+        }
+
+        /**
+         * Métricas únicas para todas las tiras del mes visible.
+         *
+         * Antes cada celda decidía su alto (grande/pequeña) y la continuación
+         * heredaba el top del día anterior. Eso hacía que una misma reserva
+         * cambiara de grosor y se viera corrida. Acá se calcula el máximo de
+         * carriles del mes y se usan el mismo alto, pitch y top en todas las
+         * celdas; si una semana tiene más carriles que los visibles, el resto
+         * se resume en un chip +N.
+         */
+        function calcularLayoutBandas() {
+            const movil = window.innerWidth < 768;
+            const celdas = [...document.querySelectorAll('.day-cell[data-date]')];
+            const semanas = new Map();
+            celdas.forEach(cell => {
+                const ini = inicioSemana(cell.dataset.date);
+                if (!semanas.has(ini)) semanas.set(ini, true);
+            });
+
+            let maxCarriles = 1;
+            semanas.forEach((_, ini) => {
+                const fin = sumarDias(ini, 6);
+                const { total } = asignarCarriles(eventosReservadosEnRango(ini, fin));
+                maxCarriles = Math.max(maxCarriles, total);
+            });
+
+            const visibles = Math.max(1, Math.min(maxCarriles, 3));
+            const altoCelda = Math.max(
+                celdas.length ? celdas[0].clientHeight : 0,
+                movil ? 96 : 120
+            );
+            // La fecha queda arriba-izquierda y los montos arriba-derecha;
+            // las tiras empiezan debajo de esa franja.
+            const header = movil ? 30 : 34;
+            // Si hay más carriles que los visibles, reservar la franja
+            // inferior para el chip +N y que no pise la última tira.
+            const reservaChip = maxCarriles > visibles ? (movil ? 15 : 17) : 0;
+            const disponible = Math.max(40, altoCelda - header - 4 - reservaChip);
+            const gap = movil ? 2 : 3;
+            const objetivo = [28, 24, 20][Math.min(visibles, 3) - 1];
+            const alto = Math.max(
+                movil ? 9 : 12,
+                Math.min(objetivo, Math.floor((disponible - gap * (visibles - 1)) / visibles))
+            );
+            return {
+                movil,
+                maxCarriles,
+                visibles,
+                alto,
+                gap,
+                pitch: alto + gap,
+                top0: header,
+            };
         }
 
         function construirPildora(ev, carril, flags) {
             const f = flags || {};
+            const layout = f.layout || layoutBandasMes || calcularLayoutBandas();
             const pill = document.createElement('div');
             pill.className = 'pill'
                 + (f.izq ? ' con-izq' : '')
                 + (f.der ? ' con-der' : '')
-                + (f.grande ? ' grande' : '')
                 + (f.fin ? ' fin' : '')
-                + ((f.etiqueta === 'full' && f.der) ? ' label-largo' : '');
+                + ((f.etiqueta === 'full' && f.der && f.solo) ? ' label-largo' : '');
             const cid = ev.calendario_id || '';
             const cal = calendariosImagenes[cid] || {};
             const color = cal.color || getCalendarioColor(cid);
-            // Checkout: terminación curva con gradiente y brillo del color.
+            // Checkout: terminación curva con un gradiente suave del color,
+            // sin glow (el brillo difuminaba la franja y la hacía ver corrida).
             if (f.fin) {
-                pill.style.background = `linear-gradient(90deg, ${color}, color-mix(in srgb, ${color}, white 45%))`;
-                pill.style.boxShadow = `0 0 8px color-mix(in srgb, ${color}, white 20%), 0 1px 2px rgba(0,0,0,0.35)`;
+                pill.style.background = `linear-gradient(90deg, ${color} 0%, ${color} 70%, color-mix(in srgb, ${color}, white 25%) 100%)`;
             } else {
                 pill.style.background = color;
             }
             pill.dataset.source = ev.source || 'unknown';
             pill.dataset.calendarioId = cid;
             pill.dataset.eventId = eventIdDe(ev);
-            // Altura por carril (estable entre días); sin translate para que
-            // los bordes superiores queden alineados.
-            const movil = window.innerWidth < 768;
-            const base = movil ? 30 : 60, pitch = movil ? 13 : 17;
-            pill.style.top = `${base + carril * pitch}px`;
+            // Alto y top únicos para todo el mes: la misma reserva conserva
+            // el grosor y la línea entre días (sin compensaciones por celda).
+            pill.style.top = `${layout.top0 + carril * layout.pitch}px`;
+            pill.style.height = `${layout.alto}px`;
+            pill.style.fontSize = `${Math.max(8, Math.min(12, layout.alto - 6))}px`;
             pill.style.transform = 'none';
             const nombreCal = calendariosDisponibles.find(c => c.calendario_id === cid)?.nombre || '';
             const logo = calLogoUrl(cal);
@@ -2153,100 +2210,95 @@
         }
 
         // Píldoras visibles de una celda: el día de checkout SÍ lleva tira
-        // (final redondeado + logo). Máx. 3. Orden estable por filtro
+        // (final redondeado + logo). Se muestran hasta `layout.visibles`;
+        // el resto se resume en un chip +N. Orden estable por filtro
         // (rojo primero, luego azul) y luego (start, id) para que la misma
         // tira quede alineada entre días.
-        function pildorasVisibles(cell) {
+        function pildorasVisibles(cell, layout) {
+            const lay = layout || layoutBandasMes || calcularLayoutBandas();
             const evs = (cell._eventosDia || [])
                 .slice()
                 .sort(compararPorFiltro);
-            return { vis: evs.slice(0, 3) };
+            const vis = [];
+            const ocultos = [];
+            evs.forEach((ev) => {
+                const lane = carrilEnFila(ev, cell.dataset.date);
+                if (lane < lay.visibles) vis.push(ev);
+                else ocultos.push(ev);
+            });
+            return { vis, ocultos };
         }
 
         function restaurarPildoras(cell) {
-            cell.querySelectorAll(':scope > .pill').forEach(p => p.remove());
-            const { vis } = pildorasVisibles(cell);
-            // Un solo calendario ese día → tira GRANDE (tamaño original).
-            const solo = (cell._eventosDia || []).length <= 1;
-            const movil = window.innerWidth < 768;
+            cell.querySelectorAll(':scope > .pill, :scope > .band-more').forEach(el => el.remove());
+            const layout = layoutBandasMes || calcularLayoutBandas();
+            const { vis, ocultos } = pildorasVisibles(cell, layout);
             const dia = cell.dataset.date;
             const diaMas1 = sumarDias(dia, 1);
             const dNum = parseInt(dia.slice(8, 10), 10);
-            const puestas = [];
+            const dow = new Date(dia + 'T00:00:00').getDay(); // 0=dom, 1=lun
+            const esLunes = dow === 1;
+            const esDomingo = dow === 0;
+
             vis.forEach((ev) => {
                 const esInicio = ev.start === dia;
                 const esCheckout = dia === ev.end;
-                const primeraVez = esInicio || dNum === 1;
-                // Logo + nombre solo en la primera; si la tira es continua,
-                // el resto va limpio (sin logos repetidos).
+                // Etiqueta al inicio de la reserva, al cambiar de mes o al
+                // empezar la semana: así una tira que viene de la semana
+                // anterior se vuelve a identificar sin repetir el logo
+                // todos los días.
+                const primeraVez = esInicio || dNum === 1 || esLunes;
                 const etiqueta = primeraVez ? 'full' : 'nada';
-                // Carril estable de la fila semanal; máx. 3 (el resto tras +N).
                 const lane = carrilEnFila(ev, dia);
-                if (lane >= (movil ? 2 : 3)) return;
                 const pill = construirPildora(ev, lane, {
-                    izq: ev.start < dia,
-                    der: diaMas1 <= ev.end,
+                    // No cruzar el borde de la semana: el lunes y el domingo
+                    // llevan punta redondeada y la tira continúa en la fila
+                    // siguiente. Antes se derramaba fuera de la grilla.
+                    izq: ev.start < dia && !esLunes,
+                    der: diaMas1 <= ev.end && !esDomingo,
                     etiqueta,
-                    grande: solo,
+                    // Checkout: se acorta a 3/4 para dejar un respiro antes
+                    // del día siguiente (aunque sea una reserva de 1 día).
                     fin: esCheckout,
+                    solo: layout.visibles === 1,
+                    layout,
                 });
                 pill.dataset.lane = lane;
                 cell.appendChild(pill);
-                puestas.push(pill);
-                // Continuación: heredar la altura de la misma tira del día
-                // anterior para que la franja siga una sola línea recta
-                // hasta el checkout, aunque el carril calculado varíe.
-                // Si la anterior es pequeña y esta es grande, se compensa
-                // con marginTop para que los bordes superiores coincidan.
-                if (ev.start < dia) {
-                    const prevCell = document.querySelector(`[data-date="${sumarDias(dia, -1)}"]`);
-                    const prevPill = prevCell?.querySelector(`:scope > .pill[data-event-id="${CSS.escape(eventIdDe(ev))}"]`);
-                    if (prevPill && prevPill.style.top) {
-                        pill.style.top = prevPill.style.top;
-                        pill.style.transform = prevPill.style.transform || 'none';
-                        pill.dataset.heredado = '1';
-                        if ((prevPill.style.transform || '').indexOf('translate') !== -1) {
-                            const dh = (pill.offsetHeight || 0) - (prevPill.offsetHeight || 0);
-                            const prevMargin = parseFloat(prevPill.style.marginTop) || 0;
-                            pill.style.marginTop = (prevMargin + dh / 2) + 'px';
-                        }
-                    }
-                }
-                // Repliegue: si el nombre se recorta con … y hay conteos,
-                // los +N bajan debajo (solo en ese caso, para que quepa).
-                // En label-largo hay espacio de sobra (no aplica).
-                const counts = pill.querySelectorAll(':scope > .p-count');
-                const nameEl = pill.querySelector(':scope > .pill-name');
-                if (counts.length && !pill.classList.contains('label-largo') && nameEl
-                        && nameEl.scrollWidth > nameEl.clientWidth + 1) {
-                    const below = document.createElement('div');
-                    below.className = 'guest-bubble';
-                    const n = cell.querySelectorAll(':scope > .guest-bubble').length;
-                    if (n > 0) below.style.bottom = (2 + n * 16) + 'px';
-                    below.title = pill.title;
-                    below.append(...counts);
-                    cell.appendChild(below);
-                }
             });
-            // En mobile las tiras van en su carril global (0 arriba, 1 abajo)
-            // para que la tira continua no salte de altura entre días.
-            // La que continúa del día anterior (con-izq) ancla su borde
-            // superior a la línea del carril en vez de centrarse: así el
-            // checkout solitario (más alto) comparte la línea superior con
-            // los días previos. Las que parten ese día no se tocan.
-            // (12px alto fino y pitch 13px: ver CSS móvil .pill/.pill.grande.)
-            if (movil && puestas.length) {
-                puestas.forEach((pill) => {
-                    if (pill.dataset.heredado === '1') return; // ya viene alineada del día anterior
-                    const lane = parseInt(pill.dataset.lane || '0', 10);
-                    if (pill.classList.contains('con-izq')) {
-                        pill.style.top = `calc(50% + ${-12.5 + lane * 13}px)`;
-                        pill.style.transform = 'none';
-                    } else {
-                        pill.style.top = `calc(50% + ${(lane - 0.5) * 13}px)`;
-                        pill.style.transform = 'translateY(-50%)';
-                    }
-                });
+
+            if (ocultos.length) {
+                const more = document.createElement('button');
+                more.type = 'button';
+                more.className = 'band-more';
+                more.textContent = `+${ocultos.length}`;
+                more.title = ocultos
+                    .map(ev => ev.nombre_huesped || ev.summary || 'Reserva')
+                    .join(' · ');
+                if (isAdmin) {
+                    more.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        // Abrir directo el drawer con los eventos que ya
+                        // tenemos: no depende de otra llamada y lista también
+                        // las reservas ocultas por el +N.
+                        const reservasDia = (cell._eventosDia || []).map(ev => ({
+                            _id: ev.id,
+                            id: ev.id,
+                            nombre_huesped: ev.nombre_huesped,
+                            adultos: ev.adultos,
+                            ninos: ev.ninos,
+                            mascotas: ev.mascotas,
+                            precio: ev.precio,
+                            source: ev.source,
+                            calendario_id: ev.calendario_id,
+                            estado: ev.estado,
+                            event_start: ev.start,
+                            event_end: ev.end,
+                        }));
+                        abrirDrawerMultiReservas(cell.dataset.date, reservasDia);
+                    });
+                }
+                cell.appendChild(more);
             }
         }
 
@@ -2271,6 +2323,11 @@
                     current.setDate(current.getDate() + 1);
                 }
             });
+
+            // Layout único de tiras para todo el mes (alto, pitch y carriles).
+            // Debe calcularse después de renderizar las celdas y antes de
+            // pintar las píldoras.
+            layoutBandasMes = calcularLayoutBandas();
 
             // Determinar si es bloqueo o reserva real (basado en estado)
             const esReserva = (event) => {
@@ -2322,9 +2379,13 @@
                     const extraMuestra = esProp ? Math.round((event.extra_valor || 0) * prop) : (event.extra_valor || 0);
                     if (isAdmin && extraMuestra > 0) {
                         if (!sumaAzulPorDia.has(diaBurbuja)) {
-                            sumaAzulPorDia.set(diaBurbuja, {total: 0, nombres: [], proporcional: false, concepto: event.extra_concepto || 'Tinaja'});
+                            sumaAzulPorDia.set(diaBurbuja, {total: 0, nombres: [], proporcional: false, concepto: (event.extra_concepto || 'Tinaja').trim()});
                         }
                         const a = sumaAzulPorDia.get(diaBurbuja);
+                        // Si el día mezcla conceptos (Tinaja + Estacionamiento,
+                        // etc.), el tooltip no debe atribuir todo a Tinaja.
+                        const conceptoEvento = (event.extra_concepto || 'Tinaja').trim();
+                        if (conceptoEvento && a.concepto !== conceptoEvento) a.concepto = 'Extras';
                         a.total += extraMuestra;
                         a.proporcional = a.proporcional || esProp;
                         a.nombres.push(`${event.nombre_huesped || event.summary || '?'} $${extraMuestra.toLocaleString('es-CL')}`);
@@ -2367,56 +2428,28 @@
                         // Tiras por evento (solas o apiladas): color + logo + nombre
                         // de su calendario. Reemplazan las franjas azul/negra/roja.
                         const eventosEseDia = eventosPorFecha.get(dateStr) || [];
-                        const esExpanded = eventosEseDia.length >= 3;
 
-                        if (esExpanded) {
-                            // Modo expandido: mini-lista inline con scroll (3+ eventos el mismo día).
-                            // Solo crear UNA vez por celda.
-                            if (!cell.classList.contains('expanded-day')) {
-                                cell.classList.add('multi-band', 'expanded-day');
-                                const list = document.createElement('div');
-                                list.className = 'day-event-list';
-                                eventosEseDia.forEach(ev => list.appendChild(construirFilaEventoDia(ev)));
-                                cell.appendChild(list);
-                            }
-                            // No aplicar franja (la celda se ve con la lista)
-                        } else {
-                            cell.classList.add('multi-band');
-                            cell._eventosDia = eventosEseDia;
-                            if (!cell.querySelector(':scope > .pill')) {
-                                restaurarPildoras(cell);
-                            }
-                        }
-
-                        // Guardar eventos del día para referencia.
+                        // Todos los días con reservas usan el mismo layout de
+                        // carriles. Ya no se cambia a una lista inline con 3+:
+                        // eso rompía la continuidad con los días vecinos.
+                        cell.classList.add('multi-band');
                         cell._eventosDia = eventosEseDia;
+                        if (!cell.querySelector(':scope > .pill, :scope > .band-more')) {
+                            restaurarPildoras(cell);
+                        }
 
                         if (esCache) cell.classList.add('from-cache');
 
-                        // Burbujas de precio (solo admin): verde (arriendo) a la
-                        // izquierda de la azul (extra). Apiladas solo si el
-                        // día es de un evento de 1 día. Las tiras identifican.
+                        // Montos del día (solo admin): fila fija arriba-derecha,
+                        // así no tapan las tiras ni el número del día.
                         if (isAdmin && !cell.querySelector(':scope > .day-prices')) {
                             const gv = sumaVerdePorDia.get(dateStr);
                             const ga = sumaAzulPorDia.get(dateStr);
                             const tieneVerde = gv && gv.total > 0 && !gruposVerdePintados.has(dateStr);
                             const tieneAzul = ga && ga.total > 0 && !azulesPintados.has(dateStr);
                             if (tieneVerde || tieneAzul) {
-                                // Vertical si al evento le queda 1 solo día visible
-                                // en el mes (típico fin de mes) o si es de 1 día:
-                                // verde arriba y azul abajo para que se vean.
-                                const mesIni = new Date(currentYear, currentMonth - 1, 1);
-                                const mesFin = new Date(currentYear, currentMonth, 0);
-                                const diasVisibles = (ev) => {
-                                    const s = new Date(ev.start + 'T00:00:00');
-                                    const t = new Date(ev.end + 'T00:00:00');
-                                    const a = s < mesIni ? mesIni : s;
-                                    const b = t > mesFin ? mesFin : t;
-                                    return Math.round((b - a) / 86400000) + 1;
-                                };
-                                const vertical = eventosEseDia.every(ev => diasVisibles(ev) < 2);
                                 const wrap = document.createElement('div');
-                                wrap.className = 'day-prices' + (vertical ? ' vertical' : '');
+                                wrap.className = 'day-prices';
                                 if (tieneVerde) {
                                     const totalBubble = document.createElement('div');
                                     totalBubble.className = 'price-bubble total-dia';
@@ -2440,18 +2473,6 @@
                                     azulesPintados.add(dateStr);
                                 }
                                 cell.appendChild(wrap);
-                                // Si la fila no cabe (taparía al vecino), apilar:
-                                // verde arriba y azul abajo.
-                                if (!vertical && (tieneVerde && tieneAzul)
-                                        && wrap.scrollWidth > cell.clientWidth + 1) {
-                                    wrap.classList.add('vertical');
-                                }
-                                // Anclar sobre la primera tira (no en la esquina).
-                                const primera = [...cell.querySelectorAll(':scope > .pill')]
-                                    .sort((a, b) => a.offsetTop - b.offsetTop)[0];
-                                if (primera) {
-                                    wrap.style.top = Math.max(2, primera.offsetTop - wrap.offsetHeight - 3) + 'px';
-                                }
                             }
                         }
                     }
@@ -2541,15 +2562,21 @@
         // MODAL DE RESERVA
         // ============================================================
 
-        function extraTipoDesdeConcepto(concepto) {
+        function extraTipoDesdeConcepto(concepto, valor, confirmado) {
             const norm = (concepto || '').trim().toLowerCase();
-            if (!norm || norm === 'tinaja') return 'tinaja';
+            if (!norm) {
+                // Sin concepto: si hay valor o pago confirmado es una Tinaja
+                // legacy; si no, la reserva simplemente no tiene extra.
+                return (Number(valor) > 0 || confirmado) ? 'tinaja' : 'ninguno';
+            }
+            if (norm === 'tinaja') return 'tinaja';
             if (norm === 'estacionamiento') return 'estacionamiento';
             return 'otro';
         }
 
         function extraConceptoActual() {
             const tipo = document.getElementById('reserva-extra-concepto-tipo').value;
+            if (tipo === 'ninguno') return '';
             if (tipo === 'otro') {
                 return document.getElementById('reserva-extra-concepto-otro').value.trim();
             }
@@ -2560,18 +2587,30 @@
             const select = document.getElementById('reserva-extra-concepto-tipo');
             const otro = document.getElementById('reserva-extra-concepto-otro');
             const label = document.getElementById('reserva-extra-pago-label');
+            const valor = document.getElementById('reserva-extra-valor');
+            const pagoGrupo = document.getElementById('reserva-extra-pago-group');
+            const pagoCheck = document.getElementById('reserva-extra-pago-confirmado');
+            const esNinguno = select.value === 'ninguno';
             const esOtro = select.value === 'otro';
             otro.style.display = esOtro ? 'block' : 'none';
             otro.required = esOtro;
-            const conceptoLabel = esOtro
-                ? (otro.value.trim() || 'Otro')
-                : (select.value === 'estacionamiento' ? 'Estacionamiento' : 'Tinaja');
+            if (valor) valor.disabled = esNinguno;
+            if (esNinguno) {
+                if (valor) valor.value = '';
+                if (pagoCheck) pagoCheck.checked = false;
+            }
+            if (pagoGrupo) pagoGrupo.style.display = esNinguno ? 'none' : '';
+            const conceptoLabel = esNinguno
+                ? 'Ninguno'
+                : (esOtro
+                    ? (otro.value.trim() || 'Otro')
+                    : (select.value === 'estacionamiento' ? 'Estacionamiento' : 'Tinaja'));
             if (label) label.textContent = `Pago confirmado (${conceptoLabel})`;
             actualizarLinkPagoTinaja();
         }
 
-        function setExtraConcepto(concepto) {
-            const tipo = extraTipoDesdeConcepto(concepto);
+        function setExtraConcepto(concepto, valor, confirmado) {
+            const tipo = extraTipoDesdeConcepto(concepto, valor, confirmado);
             document.getElementById('reserva-extra-concepto-tipo').value = tipo;
             const otro = document.getElementById('reserva-extra-concepto-otro');
             otro.value = tipo === 'otro' ? (concepto || '').trim() : '';
@@ -2595,7 +2634,11 @@
             document.getElementById('reserva-mascotas').value = data.mascotas || 0;
             document.getElementById('reserva-notas').value = data.notas || '';
             document.getElementById('reserva-precio').value = data.precio || '';
-            setExtraConcepto(data.extra_concepto || '');
+            setExtraConcepto(
+                data.extra_concepto || '',
+                data.extra_valor || 0,
+                !!data.extra_pago_confirmado
+            );
             document.getElementById('reserva-extra-valor').value = data.extra_valor || '';
             document.getElementById('reserva-extra-pago-confirmado').checked = !!data.extra_pago_confirmado;
             document.getElementById('reserva-comuna').value = data.comuna || '';
@@ -3057,9 +3100,13 @@
                 mascotas: parseInt(document.getElementById('reserva-mascotas').value) || 0,
                 notas: document.getElementById('reserva-notas').value,
                 precio: parseInt(document.getElementById('reserva-precio').value) || 0,
+                extra_concepto_tipo: tipoExtra,
                 extra_concepto: extraConceptoActual(),
-                extra_valor: parseInt(document.getElementById('reserva-extra-valor').value) || 0,
-                extra_pago_confirmado: document.getElementById('reserva-extra-pago-confirmado').checked,
+                extra_valor: tipoExtra === 'ninguno'
+                    ? 0
+                    : (parseInt(document.getElementById('reserva-extra-valor').value) || 0),
+                extra_pago_confirmado: tipoExtra !== 'ninguno'
+                    && document.getElementById('reserva-extra-pago-confirmado').checked,
                 comuna: document.getElementById('reserva-comuna').value,
                 pais: document.getElementById('reserva-pais').value,
                 // calendario_id: si el select está disabled (edición),

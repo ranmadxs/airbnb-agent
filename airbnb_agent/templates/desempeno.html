@@ -351,7 +351,7 @@
                     <div class="desglose-seccion">
                         <div class="desglose-seccion-titulo">Ingresos (se suman)</div>
                         <div class="desglose-item"><span>Arriendo</span><span id="desglose-arriendo">+$0</span></div>
-                        <div class="desglose-item"><span>Tinaja</span><span id="desglose-tinaja">+$0</span></div>
+                        <div class="desglose-item"><span>Extras</span><span id="desglose-tinaja">+$0</span></div>
                         <div class="desglose-item desglose-subtotal"><span>Subtotal ingresos</span><span id="desglose-ingresos">$0</span></div>
                     </div>
                     <div class="desglose-seccion">
@@ -399,7 +399,7 @@
                         <label class="desempeno-anual-desglose-item">
                             <span class="desempeno-anual-plus">+</span>
                             <input type="checkbox" id="anual-cb-tinaja" checked>
-                            <span>Tinaja</span>
+                            <span>Extras</span>
                             <span class="desempeno-anual-desglose-valor" id="anual-valor-tinaja">—</span>
                         </label>
                     </div>
@@ -460,11 +460,11 @@
                         <span class="desempeno-anual-total-valor" style="color:#6b7280;font-size:0.85em;" id="anual-promedio-reservas">—</span>
                     </div>
                     <div class="desempeno-anual-totales">
-                        <span class="desempeno-leyenda-item" style="padding-left:1em;color:#6b7280;font-size:0.85em;">Reservas de Tinaja</span>
+                        <span class="desempeno-leyenda-item" style="padding-left:1em;color:#6b7280;font-size:0.85em;">Reservas con Extras</span>
                         <span class="desempeno-anual-total-valor" style="color:#6b7280;font-size:0.85em;" id="anual-total-reservas-tinaja">—</span>
                     </div>
                     <div class="desempeno-anual-totales">
-                        <span class="desempeno-leyenda-item" style="padding-left:1em;color:#6b7280;font-size:0.85em;">Promedio Tinaja mensual</span>
+                        <span class="desempeno-leyenda-item" style="padding-left:1em;color:#6b7280;font-size:0.85em;">Promedio Extras mensual</span>
                         <span class="desempeno-anual-total-valor" style="color:#6b7280;font-size:0.85em;" id="anual-promedio-reservas-tinaja">—</span>
                     </div>
                     <div class="desempeno-anual-totales" style="margin-top:6px;">
@@ -586,13 +586,13 @@
     <div class="desempeno-modal-overlay" id="modal-ingresos">
         <div class="desempeno-modal">
             <div class="desempeno-modal-header">
-                <h3 class="desempeno-modal-title">Ingresos por mes (arriendo + tinaja)</h3>
+                <h3 class="desempeno-modal-title">Ingresos por mes (arriendo + extras)</h3>
                 <button type="button" class="desempeno-modal-close" id="modal-ingresos-close">×</button>
             </div>
             <div id="scatter-chart-container"></div>
             <div class="desempeno-scatter-leyenda" id="scatter-leyenda">
                 <span><span class="dot" style="background:#059669"></span>Arriendo</span>
-                <span><span class="dot" style="background:#3B82F6"></span>Tinaja</span>
+                <span><span class="dot" style="background:#3B82F6"></span>Extras</span>
                 <span><span class="dot" style="background:#d4af37"></span>Total</span>
             </div>
         </div>
@@ -925,7 +925,7 @@
                 <polyline points="${pts(arriendo)}" fill="none" stroke="#059669" stroke-width="2.5"/>
                 ${circles(arriendo, '#059669', acumArriendo, 'Arriendo')}
                 <polyline points="${pts(tinaja)}" fill="none" stroke="#3B82F6" stroke-width="2.5"/>
-                ${circles(tinaja, '#3B82F6', acumTinaja, 'Tinaja')}
+                ${circles(tinaja, '#3B82F6', acumTinaja, 'Extras')}
                 <polyline points="${pts(total)}" fill="none" stroke="#d4af37" stroke-width="2.5"/>
                 ${circles(total, '#d4af37', acumTotal, 'Total')}
                 ${labelsX}

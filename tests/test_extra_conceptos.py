@@ -40,8 +40,8 @@ def _evento(concepto="Tinaja", valor=19_000, **overrides):
     return data
 
 
-def _reserva_db(concepto="Tinaja", valor=8_000):
-    return {
+def _reserva_db(concepto="Tinaja", valor=8_000, **overrides):
+    data = {
         "_id": "abc123",
         "event_start": "2030-06-10",
         "event_end": "2030-06-12",
@@ -54,6 +54,8 @@ def _reserva_db(concepto="Tinaja", valor=8_000):
         "extra_valor": valor,
         "extra_pago_confirmado": True,
     }
+    data.update(overrides)
+    return data
 
 
 def _reserva_tinaja_publica(app_module, concepto, valor=5_000):
@@ -146,15 +148,58 @@ class TestCalendarioExtras:
         html = logged_in_flask_client.get("/").get_data(as_text=True)
 
         assert 'id="reserva-extra-concepto-tipo"' in html
+        assert 'value="ninguno"' in html
         assert 'value="tinaja"' in html
         assert 'value="estacionamiento"' in html
         assert 'value="otro"' in html
         assert 'id="reserva-extra-concepto-otro"' in html
         assert 'id="reserva-extra-pago-label"' in html
-        assert "Pago confirmado (Tinaja)" in html
+        assert "Pago confirmado (Ninguno)" in html
 
 
 class TestAdminReservaExtras:
+    def test_formulario_sin_extra_muestra_ninguno(self, app_module, logged_in_flask_client):
+        """Una reserva sin extra no debe aparecer como Tinaja por legacy."""
+        app_module.db_service.obtener_reserva_por_id.return_value = _reserva_db(
+            "", 0, extra_pago_confirmado=False,
+        )
+
+        html = logged_in_flask_client.get("/admin/reserva?id=abc123").get_data(as_text=True)
+
+        assert 'value="ninguno" selected' in html
+        assert 'value="tinaja" selected' not in html
+
+    def test_formulario_legacy_con_valor_sigue_siendo_tinaja(self, app_module, logged_in_flask_client):
+        """`extra_concepto` vacío + valor > 0 es Tinaja legacy, no Ninguno."""
+        app_module.db_service.obtener_reserva_por_id.return_value = _reserva_db(
+            "", 5_000, extra_pago_confirmado=False,
+        )
+
+        html = logged_in_flask_client.get("/admin/reserva?id=abc123").get_data(as_text=True)
+
+        assert 'value="tinaja" selected' in html
+        assert 'value="ninguno" selected' not in html
+
+    def test_ninguno_limpia_concepto_valor_y_pago(self, app_module, logged_in_flask_client):
+        """Elegir Ninguno debe borrar el extra completo, no conservar datos viejos."""
+        app_module.db_service.obtener_reserva_por_id.return_value = _reserva_db()
+        app_module.db_service.guardar_reserva_manual.return_value = {"success": True}
+
+        resp = logged_in_flask_client.post("/admin/reserva", data={
+            "event_start": "2030-06-10",
+            "event_end": "2030-06-12",
+            "estado": "reservado",
+            "extra_concepto_tipo": "ninguno",
+            "extra_valor": "8000",
+            "extra_pago_confirmado": "on",
+        })
+
+        assert resp.status_code == 302
+        datos = app_module.db_service.guardar_reserva_manual.call_args.args[1]
+        assert datos["extra_concepto"] == ""
+        assert datos["extra_valor"] == 0
+        assert datos["extra_pago_confirmado"] is False
+
     def test_formulario_infiere_otro_y_texto(self, app_module, logged_in_flask_client):
         app_module.db_service.obtener_reserva_por_id.return_value = _reserva_db("Lavandería")
 
@@ -210,15 +255,28 @@ class TestTinajaSoloTinaja:
 
 
 class TestReservatinajaNoPisaOtrosExtras:
-    def test_estacionamiento_no_aparece_como_tinaja_reservada(self, app_module, flask_client):
+    def test_estacionamiento_corta_el_flujo_con_error_temprano(self, app_module, flask_client):
         app_module.db_service.obtener_reserva_por_codigo.return_value = (
             _reserva_tinaja_publica(app_module, "Estacionamiento")
         )
 
         html = flask_client.get("/reservatinaja/ABC123").get_data(as_text=True)
 
-        assert "Tinaja reservada" not in html
-        assert "Reservar Tinaja" in html
+        assert "ya tiene registrado: Estacionamiento" in html
+        # No se renderiza el flujo de pasos ni el selector de fechas.
+        assert 'id="paso-1"' not in html
+        assert 'id="fechas-grid"' not in html
+
+    def test_helper_no_confunde_legacy_vacio_con_otro_extra(self, app_module):
+        assert app_module._tiene_extra_no_tinaja(
+            {"extra_concepto": "", "extra_valor": 5_000}
+        ) is False
+        assert app_module._tiene_extra_no_tinaja(
+            {"extra_concepto": "Estacionamiento", "extra_valor": 0}
+        ) is True
+        assert app_module._tiene_extra_no_tinaja(
+            {"extra_concepto": "Lavandería", "extra_valor": 0}
+        ) is True
 
     def test_cancelar_no_afecta_estacionamiento(self, app_module, flask_client):
         app_module.db_service.obtener_reserva_por_codigo.return_value = (
@@ -248,3 +306,38 @@ class TestReservatinajaNoPisaOtrosExtras:
         assert resp.get_json()["success"] is False
         app_module.db_service.registrar_transaccion_tinaja.assert_not_called()
         app_module.db_service.actualizar_tinaja_reserva.assert_not_called()
+
+    def test_confirmar_bloquea_otro_extra_sin_pago(self, app_module, flask_client):
+        """Aunque no haya pago confirmado, un Estacionamiento no se pisa."""
+        app_module.db_service.obtener_reserva_por_codigo.return_value = (
+            _reserva_tinaja_publica(app_module, "Estacionamiento", valor=0)
+        )
+
+        resp = flask_client.post("/api/reservatinaja/ABC123/confirmar", json={
+            "valor": 19_500,
+            "email": "ana@example.com",
+            "concepto": "Tinaja",
+        })
+
+        assert resp.get_json()["success"] is False
+        app_module.db_service.registrar_transaccion_tinaja.assert_not_called()
+        app_module.db_service.actualizar_tinaja_reserva.assert_not_called()
+
+    def test_confirmar_fuerza_concepto_tinaja_del_servidor(self, app_module, flask_client):
+        """No confiar en `concepto` del cliente en el endpoint público."""
+        app_module.db_service.obtener_reserva_por_codigo.return_value = (
+            _reserva_tinaja_publica(app_module, "Tinaja", valor=0)
+        )
+        app_module.db_service.crear_o_buscar_persona.return_value = "persona-1"
+        app_module.db_service.registrar_transaccion_tinaja.return_value = {"success": True}
+        app_module.db_service.actualizar_tinaja_reserva.return_value = {"success": True}
+
+        resp = flask_client.post("/api/reservatinaja/ABC123/confirmar", json={
+            "valor": 19_500,
+            "email": "ana@example.com",
+            "concepto": "Estacionamiento",
+        })
+
+        assert resp.get_json()["success"] is True
+        assert app_module.db_service.registrar_transaccion_tinaja.call_args.kwargs["concepto"] == "Tinaja"
+        assert app_module.db_service.actualizar_tinaja_reserva.call_args.args[2] == "Tinaja"

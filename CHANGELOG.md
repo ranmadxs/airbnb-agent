@@ -4,8 +4,11 @@
 - El link público de pago Tinaja solo aparece cuando el extra seleccionado es Tinaja.
 
 ### Fixed
+- Una reserva sin extra ahora muestra **Ninguno** en el modal del calendario y en la edición; al guardar se limpian concepto, valor y pago. Los registros legacy con `extra_concepto` vacío pero valor o pago confirmado siguen mostrándose como Tinaja.
+- Calendario: las tiras usan un alto, pitch y carril uniformes para todo el mes (sin herencia entre celdas ni cambio a lista con 3+ eventos); las que no caben se resumen en un chip **+N** que abre el drawer del día. Montos fijos arriba-derecha y checkout acortado a 3/4 para separar reservas consecutivas.
 - `/tinaja` y `/api/month/tinaja` solo incluyen extras Tinaja; Estacionamiento u Otro ya no se mezclan con el flujo público de Tinaja.
-- `/reservatinaja` no considera reservada una tinaja cuando el extra es Estacionamiento/Otro, y la confirmación de pago ya no pisa otros extras.
+- `/reservatinaja` no considera reservada una tinaja cuando el extra es Estacionamiento/Otro, corta el flujo temprano con un error claro y la confirmación de pago fuerza Tinaja en el servidor (no confía en el concepto enviado por el cliente).
+- Desempeño rotula **Extras** en lugar de Tinaja en desgloses, gráficos y leyendas.
 
 ## [3.10.0] - 2026-12-08
 ### Added
