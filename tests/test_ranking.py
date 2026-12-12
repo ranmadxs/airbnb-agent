@@ -153,6 +153,33 @@ def test_ranking_top15_clientes():
     assert d["clientes_top"][0]["cliente"] == "Cli15"
 
 
+def test_estadisticas_total_mes_incluye_pagos_arriendo_en_ranking(logged_in_flask_client, app_module):
+    """El sello de neto debe incluir los pagos de arriendo, igual que la tarjeta y el ranking."""
+    app_module.db_service.obtener_eventos_formato_ical.return_value = [
+        {"start": "2026-01-10", "end": "2026-01-10", "estado": "reservado", "precio": 900000,
+         "extra_valor": 0, "calendario_id": "casa_costa", "nombre_huesped": "Ene"},
+        {"start": "2026-02-10", "end": "2026-02-10", "estado": "reservado", "precio": 900000,
+         "extra_valor": 0, "calendario_id": "casa_costa", "nombre_huesped": "Feb"},
+        {"start": "2026-11-10", "end": "2026-11-10", "estado": "reservado", "precio": 800000,
+         "extra_valor": 0, "calendario_id": "casa_costa", "nombre_huesped": "Nov"},
+    ]
+    pago = {
+        "start": "2026-11-01", "end": "2026-11-01", "estado": "reservado",
+        "precio": 800000, "extra_valor": 0, "calendario_id": "casa_costa",
+        "source": "arriendo", "tipo": "pago_arriendo", "nombre_huesped": "Pago arriendo",
+    }
+    app_module.db_service.obtener_pagos_arriendo_mes.side_effect = (
+        lambda year, month: [pago] if (year, month) == (2026, 11) else []
+    )
+    app_module.db_service.obtener_gastos_agregados_anio.return_value = _gastos_mensuales(0)
+
+    r = logged_in_flask_client.get("/api/estadisticas-total-mes?year=2026")
+    assert r.status_code == 200
+    ranking = {item["mes"]: item["posicion"] for item in r.get_json()["ranking"]}
+    # Sin el pago, noviembre queda 3° (900k, 900k, 800k). Con el pago, 1°.
+    assert ranking[11] == 1
+
+
 def test_ranking_ordena_por_neto():
     """Mayor ingreso con mayor gasto queda debajo: ordena por neto desc."""
     from airbnb_agent.app import _ranking_anual
@@ -185,6 +212,23 @@ def test_ranking_tiene_spinner_carga():
     html = Path("airbnb_agent/templates/ranking.html").read_text(encoding="utf-8").lower()
     assert "spinner" in html or ("loading" in html and "cargando" in html)
     assert 'id="ranking-loading-global"' in html
+
+
+def test_ranking_fecha_widget_usa_color_del_calendario():
+    """La franja del mes en clientes debe usar el color configurado del calendario."""
+    from pathlib import Path
+    html = Path("airbnb_agent/templates/ranking.html").read_text(encoding="utf-8")
+    assert "calLogos[r.calendario_id || '']" in html
+    assert 'class="fw-mes" style="background:' in html
+    assert "cal.color || '#1d4ed8'" in html
+
+
+def test_estrellas_total_mes_cada_200_mil():
+    """Total del Mes: una estrella por cada $200.000 de beneficio neto."""
+    from pathlib import Path
+    html = Path("airbnb_agent/templates/calendar.html").read_text(encoding="utf-8")
+    assert "Math.floor(balance / 200000)" in html
+    assert "1⭐ cada $200.000" in html
 
 
 def test_total_mes_sin_link_y_copa_ranking_al_lado():

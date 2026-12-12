@@ -1460,6 +1460,11 @@ def api_estadisticas_total_mes():
     year = request.args.get('year', date.today().year, type=int)
 
     all_events = db_service.obtener_eventos_formato_ical()
+    # Misma fuente de ingresos que la tarjeta Total del Mes y el ranking anual:
+    # los pagos de arriendo también suman al neto del mes.
+    pagos_anio = _pagos_arriendo_anio(year)
+    if pagos_anio:
+        all_events = list(all_events) + pagos_anio
     gastos_por_mes = db_service.obtener_gastos_agregados_anio(year, calendario_ids=_parse_calendario_ids())
 
     balances = []
