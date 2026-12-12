@@ -245,7 +245,7 @@
             {% endif %}
             
             <form method="POST" id="reserva-form">
-                <input type="hidden" name="reserva_id" value="{{ str(reserva._id) if reserva else '' }}">
+                <input type="hidden" name="reserva_id" value="{{ reserva._id if reserva else '' }}">
                 
                 <div class="form-group">
                     <label>
@@ -335,17 +335,23 @@
                 <div class="form-row">
                     <div class="form-group">
                         <label>➕ Extra concepto</label>
-                        <input type="text" name="extra_concepto" value="{{ reserva.extra_concepto if reserva and reserva.extra_concepto else '' }}" placeholder="Ej: Tinaja">
+                        <select name="extra_concepto_tipo" id="extra-concepto-tipo">
+                            <option value="ninguno" {% if extra.tipo == '' %}selected{% endif %}>Ninguno</option>
+                            <option value="tinaja" {% if extra.tipo == 'tinaja' %}selected{% endif %}>Tinaja</option>
+                            <option value="estacionamiento" {% if extra.tipo == 'estacionamiento' %}selected{% endif %}>Estacionamiento</option>
+                            <option value="otro" {% if extra.tipo == 'otro' %}selected{% endif %}>Otro</option>
+                        </select>
+                        <input type="text" name="extra_concepto_otro" id="extra-concepto-otro" value="{{ extra_otro }}" placeholder="Escribe el concepto" maxlength="60" style="margin-top: 8px;{% if extra.tipo != 'otro' %} display: none;{% endif %}">
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" id="extra-valor-group">
                         <label>➕ Extra valor (CLP)</label>
                         <input type="number" name="extra_valor" min="0" value="{{ reserva.extra_valor if reserva and reserva.extra_valor else 0 }}" placeholder="Ej: 20000">
                     </div>
                 </div>
-                <div class="form-group checkbox-group">
+                <div class="form-group checkbox-group" id="extra-pago-group"{% if extra.tipo == '' %} style="display: none;"{% endif %}>
                     <label>
                         <input type="checkbox" name="extra_pago_confirmado" {{ 'checked' if reserva and reserva.extra_pago_confirmado else '' }}>
-                        Pago confirmado (Tinaja)
+                        <span id="extra-concepto-pago-label">Pago confirmado ({{ extra.label }})</span>
                     </label>
                 </div>
                 
@@ -425,6 +431,37 @@
         
         endInput.addEventListener('change', calcularNoches);
         calcularNoches();
+
+        const extraTipoSelect = document.getElementById('extra-concepto-tipo');
+        const extraOtroInput = document.getElementById('extra-concepto-otro');
+        const extraPagoLabel = document.getElementById('extra-concepto-pago-label');
+        const extraValorInput = document.querySelector('input[name="extra_valor"]');
+        const extraPagoGroup = document.getElementById('extra-pago-group');
+        const extraPagoCheckbox = document.querySelector('input[name="extra_pago_confirmado"]');
+
+        function actualizarExtraUI() {
+            const tipo = extraTipoSelect.value;
+            const esNinguno = tipo === 'ninguno';
+            const esOtro = tipo === 'otro';
+            extraOtroInput.style.display = esOtro ? 'block' : 'none';
+            extraOtroInput.required = esOtro;
+            extraValorInput.disabled = esNinguno;
+            extraPagoGroup.style.display = esNinguno ? 'none' : '';
+            if (esNinguno) {
+                extraValorInput.value = '';
+                extraPagoCheckbox.checked = false;
+            }
+            const concepto = esNinguno
+                ? 'Ninguno'
+                : (esOtro
+                    ? (extraOtroInput.value.trim() || 'Otro')
+                    : extraTipoSelect.options[extraTipoSelect.selectedIndex].text);
+            extraPagoLabel.textContent = `Pago confirmado (${concepto})`;
+        }
+
+        extraTipoSelect.addEventListener('change', actualizarExtraUI);
+        extraOtroInput.addEventListener('input', actualizarExtraUI);
+        actualizarExtraUI();
         
         function eliminarReserva() {
             if (confirm('¿Estás seguro de eliminar esta reserva?')) {

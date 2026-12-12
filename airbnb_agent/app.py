@@ -79,6 +79,109 @@ MESES_ES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
 MESES_ABREV = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun',
                 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
 
+# Extras de una reserva: un solo concepto por reserva. El texto se guarda en
+# `extra_concepto`; aquí se resuelve cómo mostrarlo (emoji, etiqueta y texto
+# para la vista pública sin montos).
+EXTRA_CONCEPTO_META = {
+    'tinaja': {'label': 'Tinaja', 'emoji': '🛁', 'reservado': 'Tinaja reservada'},
+    'estacionamiento': {
+        'label': 'Estacionamiento',
+        'emoji': '🚗',
+        'reservado': 'Estacionamiento reservado',
+    },
+    'otro': {'label': 'Extra', 'emoji': '✨', 'reservado': 'Extra reservado'},
+}
+
+# Opción explícita para el formulario: una reserva puede no tener extra.
+# No se usa para pintar eventos legacy (ahí `extra_meta('')` sigue siendo
+# Tinaja para no perder reservas históricas con valor y concepto vacío).
+EXTRA_NINGUNO = {
+    'tipo': '',
+    'label': 'Ninguno',
+    'emoji': '',
+    'reservado': 'Sin extra',
+    'es_tinaja': False,
+}
+
+
+def extra_meta(concepto) -> dict:
+    """Normaliza el concepto de un extra para mostrarlo en la UI.
+
+    - Sin concepto o "Tinaja" → Tinaja (compatibilidad con datos legacy).
+    - "Estacionamiento" → Estacionamiento.
+    - Cualquier otro texto → Otro, conservando el texto tipeado.
+    """
+    texto = str(concepto or '').strip()
+    norm = texto.casefold()
+    if not norm or norm == 'tinaja':
+        tipo = 'tinaja'
+    elif norm == 'estacionamiento':
+        tipo = 'estacionamiento'
+    else:
+        tipo = 'otro'
+
+    base = EXTRA_CONCEPTO_META[tipo]
+    if tipo == 'otro':
+        label = texto or 'Extra'
+        reservado = f'Reservado: {label}' if texto else base['reservado']
+    else:
+        # Para los conceptos canónicos se usa la etiqueta limpia; los textos
+        # legacy que sólo difieren en mayúsculas también quedan normalizados.
+        label = base['label']
+        reservado = base['reservado']
+
+    return {
+        'tipo': tipo,
+        'label': label,
+        'emoji': base['emoji'],
+        'reservado': reservado,
+        'es_tinaja': tipo == 'tinaja',
+    }
+
+
+app.jinja_env.globals['extra_meta'] = extra_meta
+
+
+def extra_meta_formulario(reserva: dict | None) -> dict:
+    """Meta del extra para el formulario de edición.
+
+    A diferencia de `extra_meta`, un registro sin concepto, sin valor y sin
+    pago confirmado representa "Ninguno", no una Tinaja legacy. Los registros
+    antiguos con valor (aunque no tengan concepto) siguen mostrándose Tinaja.
+    """
+    if not reserva:
+        return dict(EXTRA_NINGUNO)
+
+    concepto = (reserva.get('extra_concepto') or '').strip()
+    valor = reserva.get('extra_valor') or 0
+    confirmado = bool(reserva.get('extra_pago_confirmado'))
+    if not concepto and valor <= 0 and not confirmado:
+        return dict(EXTRA_NINGUNO)
+    return extra_meta(concepto)
+
+
+app.jinja_env.globals['extra_meta_formulario'] = extra_meta_formulario
+
+
+def _es_extra_tinaja(evento: dict) -> bool:
+    """True si el evento tiene un extra con valor y su concepto es Tinaja."""
+    return (
+        (evento.get('extra_valor') or 0) > 0
+        and extra_meta(evento.get('extra_concepto')).get('tipo') == 'tinaja'
+    )
+
+
+def _tiene_extra_no_tinaja(evento: dict) -> bool:
+    """True si la reserva tiene registrado un extra que no es Tinaja.
+
+    No depende de `extra_valor`: un Estacionamiento u Otro sin pago
+    confirmado igual debe bloquear el flujo público de Tinaja, que solo
+    administra ese concepto. Un `extra_concepto` vacío se considera Tinaja
+    legacy.
+    """
+    concepto = (evento.get('extra_concepto') or '').strip()
+    return bool(concepto) and extra_meta(concepto).get('tipo') != 'tinaja'
+
 # Calendarios creados por admin: el logo se guarda como binario en MongoDB
 # (funciona en serverless sin disco escribible) y se sirve por
 # GET /api/calendarios/<id>/logo.
@@ -333,7 +436,7 @@ def get_month_calendar(year: int, month: int, include_events: bool = False,
 
 
 def get_month_calendar_tinaja(year: int, month: int, include_events: bool = False) -> dict:
-    """Genera datos del calendario para un mes, solo con reservas que pagaron tinaja (extra_valor > 0)."""
+    """Genera datos del calendario para un mes, solo con reservas con extra Tinaja."""
     cal = calendar.Calendar(firstweekday=0)
     result = {
         'year': year,
@@ -349,8 +452,7 @@ def get_month_calendar_tinaja(year: int, month: int, include_events: bool = Fals
         all_events = db_service.obtener_eventos_formato_ical()
         events_tinaja = [
             ev for ev in all_events
-            if ev.get('estado') == 'reservado'
-            and (ev.get('extra_valor') or 0) > 0
+            if ev.get('estado') == 'reservado' and _es_extra_tinaja(ev)
         ]
 
         events_mes = []
@@ -570,6 +672,25 @@ def reservatinaja(codigo_reserva):
                              mercadopago_link=MERCADOPAGO_LINK,
                              )
 
+    # Esta página administra únicamente Tinaja. Si la reserva ya tiene
+    # Estacionamiento u otro extra, se corta temprano: antes se mostraba el
+    # flujo completo y sólo al confirmar se rechazaba.
+    if _tiene_extra_no_tinaja(reserva):
+        otro = extra_meta(reserva.get('extra_concepto'))
+        return render_template('reservatinaja.html',
+                             reserva=reserva,
+                             fechas=[],
+                             error=(f'Esta reserva ya tiene registrado: '
+                                    f'{otro["label"]}. La reserva de Tinaja '
+                                    f'no está disponible.'),
+                             tinaja_reservada=False,
+                             puede_cancelar=False,
+                             version=APP_VERSION,
+                             property_name=PROPERTY_NAME,
+                             mercadopago_botones=MERCADOPAGO_BOTONES,
+                             mercadopago_link=MERCADOPAGO_LINK,
+                             )
+
     start = date.fromisoformat(reserva['event_start'])
     end = date.fromisoformat(reserva['event_end'])
     noches = (end - start).days
@@ -581,8 +702,9 @@ def reservatinaja(codigo_reserva):
     fecha_cancelar_tope = start - timedelta(days=2)
     hoy = _now_local().date()  # Usar zona horaria de la propiedad (evita desfase UTC)
 
-    # Si ya tiene tinaja reservada (extra_valor > 0): mostrar estado y opción de cancelar
-    tinaja_reservada = (reserva.get('extra_valor') or 0) > 0
+    # Si ya tiene tinaja reservada: mostrar estado y opción de cancelar.
+    # Estacionamiento u otro extra no cuentan como tinaja.
+    tinaja_reservada = _es_extra_tinaja(reserva)
     puede_cancelar = tinaja_reservada and hoy <= fecha_cancelar_tope
 
     if tinaja_reservada:
@@ -752,7 +874,7 @@ def api_reservatinaja_cancelar(codigo_reserva):
     reserva = db_service.obtener_reserva_por_codigo(codigo_reserva)
     if not reserva or reserva.get('estado') != 'reservado':
         return jsonify({"success": False, "error": "Reserva no encontrada"})
-    if not reserva.get('extra_pago_confirmado') or (reserva.get('extra_valor') or 0) <= 0:
+    if not reserva.get('extra_pago_confirmado') or not _es_extra_tinaja(reserva):
         return jsonify({"success": False, "error": "No hay tinaja reservada para cancelar"})
     start = date.fromisoformat(reserva['event_start'])
     fecha_cancelar_tope = start - timedelta(days=2)
@@ -773,6 +895,12 @@ def api_reservatinaja_confirmar(codigo_reserva):
     reserva = db_service.obtener_reserva_por_codigo(codigo_reserva)
     if not reserva or reserva.get('estado') != 'reservado':
         return jsonify({"success": False, "error": "Reserva no encontrada"})
+
+    # No pisar un extra que no sea Tinaja (Estacionamiento u otro concepto),
+    # aunque todavía no tenga pago confirmado. El concepto lo define el
+    # servidor: este endpoint público sólo puede registrar Tinaja.
+    if _tiene_extra_no_tinaja(reserva):
+        return jsonify({"success": False, "error": "La reserva ya tiene otro extra registrado"})
 
     email = (data.get('email') or '').strip()
     whatsapp = (data.get('whatsapp') or '').strip()
@@ -797,7 +925,7 @@ def api_reservatinaja_confirmar(codigo_reserva):
         reserva_id=str(reserva['_id']),
         persona_id=persona_id,
         valor=valor,
-        concepto=data.get('concepto', 'Tinaja'),
+        concepto='Tinaja',
         forma_pago=forma_pago,
         extra_email=email or None,
         extra_whatsapp=whatsapp or None,
@@ -807,7 +935,7 @@ def api_reservatinaja_confirmar(codigo_reserva):
 
     # 3. Actualizar reserva (extra_valor, extra_email, extra_whatsapp)
     resultado = db_service.actualizar_tinaja_reserva(
-        str(reserva['_id']), valor, data.get('concepto', 'Tinaja'),
+        str(reserva['_id']), valor, 'Tinaja',
         email=email or None, whatsapp=whatsapp or None
     )
     return jsonify(resultado)
@@ -819,7 +947,7 @@ def tinaja():
     events = db_service.obtener_eventos_formato_ical()
     events_tinaja = [
         ev for ev in events
-        if ev.get('estado') == 'reservado' and (ev.get('extra_valor') or 0) > 0
+        if ev.get('estado') == 'reservado' and _es_extra_tinaja(ev)
     ]
 
     now = _now_local()
@@ -1074,7 +1202,7 @@ def api_month():
 
 @app.route('/api/month/tinaja')
 def api_month_tinaja():
-    """API: Datos de un mes con solo reservas que pagaron tinaja (extra_valor > 0)."""
+    """API: Datos de un mes con solo reservas con extra Tinaja."""
     year = request.args.get('year', datetime.now().year, type=int)
     month = request.args.get('month', datetime.now().month, type=int)
     return jsonify(get_month_calendar_tinaja(year, month, include_events=True))
@@ -1779,7 +1907,25 @@ def api_reservas_por_fecha(fecha):
 def api_guardar_reserva():
     """API: Guardar/actualizar reserva."""
     data = request.get_json()
-    
+
+    tipo_extra = (data.get('extra_concepto_tipo') or '').strip().lower()
+    if tipo_extra == 'ninguno':
+        extra_concepto = ''
+        extra_valor = 0
+        extra_pago_confirmado = False
+    else:
+        extra_concepto = data.get('extra_concepto', '')
+        if tipo_extra == 'tinaja':
+            extra_concepto = 'Tinaja'
+        elif tipo_extra == 'estacionamiento':
+            extra_concepto = 'Estacionamiento'
+        elif tipo_extra == 'otro':
+            extra_concepto = (data.get('extra_concepto') or '').strip()
+            if not extra_concepto:
+                return jsonify({"success": False, "error": "Escribe el concepto del extra"})
+        extra_valor = data.get('extra_valor', 0)
+        extra_pago_confirmado = data.get('extra_pago_confirmado', False)
+
     datos = {
         'event_start': data.get('event_start'),
         'event_end': data.get('event_end'),
@@ -1797,9 +1943,9 @@ def api_guardar_reserva():
         'mascotas': data.get('mascotas', 0),
         'notas': data.get('notas', ''),
         'precio': data.get('precio', 0),
-        'extra_concepto': data.get('extra_concepto', ''),
-        'extra_valor': data.get('extra_valor', 0),
-        'extra_pago_confirmado': data.get('extra_pago_confirmado', False),
+        'extra_concepto': extra_concepto,
+        'extra_valor': extra_valor,
+        'extra_pago_confirmado': extra_pago_confirmado,
         'comuna': data.get('comuna', ''),
         'pais': data.get('pais', ''),
         # calendario_id: opcional. Si viene vacío, queda None (legacy).
@@ -1861,6 +2007,23 @@ def admin_reserva():
                     return val
                 return existente.get(field, default) if existente else default
 
+            tipo_extra = (request.form.get('extra_concepto_tipo') or '').strip().lower()
+            if tipo_extra == 'ninguno':
+                extra_concepto = ''
+                extra_valor = 0
+                extra_pago_confirmado = False
+            else:
+                if tipo_extra == 'otro':
+                    extra_concepto = (request.form.get('extra_concepto_otro') or '').strip()
+                elif tipo_extra in ('tinaja', 'estacionamiento'):
+                    extra_concepto = tipo_extra.capitalize()
+                else:
+                    # Compatibilidad con formularios antiguos que envían el texto
+                    # directamente en `extra_concepto`.
+                    extra_concepto = _get('extra_concepto', '')
+                extra_valor = int(_get('extra_valor', 0) or 0)
+                extra_pago_confirmado = request.form.get('extra_pago_confirmado') == 'on'
+
             datos = {
                 'event_start': request.form.get('event_start') or (existente.get('event_start') if existente else ''),
                 'event_end': request.form.get('event_end') or (existente.get('event_end') if existente else ''),
@@ -1878,9 +2041,9 @@ def admin_reserva():
                 'mascotas': int(_get('mascotas', 0) or 0),
                 'notas': _get('notas', ''),
                 'precio': int(_get('precio', 0) or 0),
-                'extra_concepto': _get('extra_concepto', ''),
-                'extra_valor': int(_get('extra_valor', 0) or 0),
-                'extra_pago_confirmado': request.form.get('extra_pago_confirmado') == 'on',
+                'extra_concepto': extra_concepto,
+                'extra_valor': extra_valor,
+                'extra_pago_confirmado': extra_pago_confirmado,
                 'comuna': _get('comuna', ''),
                 'pais': _get('pais', ''),
             }
@@ -1890,8 +2053,10 @@ def admin_reserva():
             else:
                 datos['reservation_url'] = request.form.get('reservation_url', '') or None
 
-            # Validar fechas
-            if datos['event_start'] >= datos['event_end']:
+            # Validar fechas y concepto libre
+            if tipo_extra == 'otro' and not extra_concepto:
+                error = 'Escribe el concepto del extra'
+            elif datos['event_start'] >= datos['event_end']:
                 error = 'La fecha de check-out debe ser posterior al check-in'
             else:
                 resultado = db_service.guardar_reserva_manual(rid, datos, get_audit_info())
@@ -1905,12 +2070,19 @@ def admin_reserva():
     codigo_inicial = ''
     if not reserva:
         codigo_inicial = f"RES-{datetime.utcnow().strftime('%Y%m%d%H%M')}"
+    extra = extra_meta_formulario(reserva)
+    extra_otro = (
+        (reserva.get('extra_concepto') or '').strip()
+        if reserva and extra['tipo'] == 'otro' else ''
+    )
     return render_template('reserva_edit.html',
                          reserva=reserva,
                          fecha=fecha,
                          codigo_inicial=codigo_inicial,
                          today=now.strftime('%Y-%m-%d'),
                          property_name=PROPERTY_NAME,
+                         extra=extra,
+                         extra_otro=extra_otro,
                          error=error,
                          success=success)
 

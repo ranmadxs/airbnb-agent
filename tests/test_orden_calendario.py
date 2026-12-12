@@ -1,7 +1,7 @@
-"""Orden de tiras sigue el orden del filtro (rojo primero, luego azul).
+"""Layout de tiras del calendario: carriles uniformes y sin cortes raros.
 
-TDD RED: pildorasVisibles y carrilEnFila ordenan por (start, id) y el azul
-puede quedar arriba del rojo los días 13-14 en móvil.
+Estas pruebas son estructurales (el proyecto no tiene runner de JS): verifican
+que el template conserve las piezas clave del layout acordado.
 """
 from pathlib import Path
 
@@ -10,41 +10,58 @@ def _html():
     return (Path(__file__).resolve().parent.parent / "airbnb_agent" / "templates" / "calendar.html").read_text(encoding="utf-8")
 
 
+def _css():
+    return (Path(__file__).resolve().parent.parent / "airbnb_agent" / "static" / "css" / "style.css").read_text(encoding="utf-8")
+
+
 def test_pildoras_visibles_orden_filtro():
     html = _html()
-    # Debe existir helper de índice por filtro y usarse en pildorasVisibles
-    assert "indiceCalendario" in html or "ordenCalendario" in html or "filterOrder" in html
-    # pildorasVisibles debe ordenar por calendario antes que por start
     idx = html.find("function pildorasVisibles")
     assert idx != -1
     bloque = html[idx:idx + 800]
-    assert "calendario" in bloque.lower()
+    # Orden estable por calendario/filtro y corte por carriles visibles.
+    assert "compararPorFiltro" in bloque
+    assert "layout.visibles" in bloque or "lay.visibles" in bloque
+    assert "ocultos" in bloque
 
 
 def test_carril_en_fila_orden_filtro():
     html = _html()
     idx = html.find("function carrilEnFila")
     assert idx != -1
-    bloque = html[idx:idx + 1200]
-    # carril debe usar el mismo orden de filtro, no solo (start, id)
-    assert "compararPorFiltro" in bloque or "indiceCalendario" in bloque or "ordenCalendario" in bloque or "calendariosDisponibles" in bloque
+    bloque = html[idx:idx + 500]
+    assert "eventosReservadosEnRango" in bloque
+    assert "compararPorFiltro" in html
 
 
-def test_movil_centra_por_carril_no_por_indice():
-    """La tira continua no debe saltar de altura entre día multi y día solo."""
+def test_layout_uniforme_para_todo_el_mes():
+    """Una sola altura/pitch/top para que la tira no cambie entre días."""
     html = _html()
-    # el centrado móvil debe usar el carril global (dataset.lane), no el índice j del día
-    assert "dataset.lane" in html
+    assert "layoutBandasMes" in html
+    idx = html.find("function calcularLayoutBandas")
+    assert idx != -1
+    bloque = html[idx:idx + 2400]
+    assert "maxCarriles" in bloque
+    assert "visibles" in bloque
+    assert "pitch" in bloque
+    # La píldora usa el layout, no un top fijo por celda.
+    idx_pill = html.find("function construirPildora")
+    bloque_pill = html[idx_pill:idx_pill + 1800]
+    assert "layout.top0" in bloque_pill
+    assert "layout.pitch" in bloque_pill
+    assert "pill.style.height" in bloque_pill
 
 
-def test_grande_en_dias_solitarios():
-    """La tira se agranda en días de un solo calendario, parta o continúe el evento."""
+def test_grande_eliminado_y_sin_herencia_por_celda():
+    """Ya no hay tiras 'grande' ni compensaciones de altura día a día."""
     html = _html()
-    assert "grande: solo," in html
+    assert "grande: solo" not in html
+    assert "dataset.heredado" not in html
+    assert "marginTop" not in html
 
 
 def test_checkout_con_gradiente():
-    """El día de checkout (fin) lleva gradiente con brillo para la terminación curva."""
+    """El día de checkout (fin) lleva gradiente suave para la terminación."""
     html = _html()
     idx = html.find("function construirPildora")
     assert idx != -1
@@ -52,28 +69,37 @@ def test_checkout_con_gradiente():
     assert "linear-gradient" in bloque and "color-mix" in bloque
 
 
-def test_continuacion_ancla_borde_superior():
-    """La tira que continúa del día anterior ancla su borde superior a la línea
-    del carril (no se centra): el checkout solitario no cae bajo la línea."""
+def test_continuacion_no_cruza_la_semana():
+    """Lunes y domingo llevan punta redondeada; la tira no se derrama."""
     html = _html()
-    idx = html.find("para que la tira continua no salte")
+    idx = html.find("function restaurarPildoras")
     assert idx != -1
-    bloque = html[idx:idx + 900]
-    assert "con-izq" in bloque
+    bloque = html[idx:idx + 2000]
+    assert "!esLunes" in bloque
+    assert "!esDomingo" in bloque
 
 
-def test_continuacion_hereda_altura_dia_anterior():
-    """La continuación hereda el top de su misma tira del día anterior:
-    la línea sigue recta aunque el carril calculado varíe."""
+def test_etiqueta_al_inicio_de_cada_semana():
+    """Una tira que viene de la semana anterior se vuelve a identificar."""
     html = _html()
-    assert "heredado" in html and 'sumarDias(dia, -1)' in html
-
-
-def test_continuacion_compensa_si_anterior_es_pequeno():
-    """Si la tira anterior es pequeña y la actual es grande, se compensa
-    con marginTop para que los bordes superiores coincidan."""
-    html = _html()
-    idx = html.find("dataset.heredado = '1'")
+    idx = html.find("function restaurarPildoras")
     assert idx != -1
-    bloque = html[idx:idx + 600]
-    assert "marginTop" in bloque and "offsetHeight" in bloque
+    bloque = html[idx:idx + 2000]
+    assert "esLunes" in bloque
+    assert "primeraVez" in bloque
+
+
+def test_overflow_con_chip_mas_n():
+    """Con más carriles que los visibles se muestra +N, no una lista apretada."""
+    html = _html()
+    assert "band-more" in html
+    assert "ocultos.length" in html
+    assert "abrirDrawerMultiReservas(cell.dataset.date" in html
+    assert ".band-more" in _css()
+
+
+def test_sin_modo_lista_para_reservas():
+    """Las reservas ya no cambian a una lista inline con 3+ el mismo día."""
+    html = _html()
+    assert "eventosEseDia.length >= 3" not in html
+    assert "expanded-day" not in html.split("function marcarDias")[1].split("PASO 2b")[0]

@@ -1953,9 +1953,14 @@ header {
 
 .day-cell {
     aspect-ratio: 1;
+    /* Ancho de la columna, no del aspect-ratio: con min-height el
+       aspect-ratio calculaba un ancho mayor que la pista y las celdas se
+       montaban unas sobre otras. */
+    width: 100%;
     /* Altura mínima uniforme: cuadrados cuando la columna es ancha,
        rectángulos iguales cuando es angosta. Nunca unos más chicos. */
     min-height: 120px;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2365,30 +2370,31 @@ header {
     font-weight: 600;
 }
 /* Píldora por evento en día multi (2+ reservas el mismo día):
-   cada propiedad con su color sólido + mini-logo + nombre, apiladas
-   verticalmente centradas en la celda. El JS centra el grupo con
-   top: calc(50% + offset) según el índice (máx. 3 visibles + expansor). */
+   cada propiedad con su color sólido + mini-logo + nombre. El JS calcula
+   un alto, pitch y top únicos para todo el mes, así la misma tira no
+   cambia de grosor ni de altura entre días. */
 .day-cell.multi-band .pill {
     position: absolute;
     left: 4%;
     right: 4%;
-    height: 15px;
+    height: 18px;
     border-radius: 999px;
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 0 6px 0 2px;
     color: #fff;
-    font-size: 9px;
+    font-size: 10px;
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
     overflow: hidden;
+    min-width: 0;
     z-index: 2;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.35);
-    text-shadow: 0 1px 1px rgba(0,0,0,0.35);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.3);
+    text-shadow: 0 1px 1px rgba(0,0,0,0.3);
     cursor: pointer;
-    top: 60px;
+    top: 34px;
 }
 /* Etiqueta larga: el nombre flota sobre su propia tira continua
    (solo cuando conecta a la derecha) en vez de cortarse. */
@@ -2429,17 +2435,6 @@ header {
 .day-cell.multi-band .pill.fin {
     right: 25%;
 }
-/* Un solo calendario ese día → tira GRANDE (tamaño original).
-   (La variante .mini se eliminó: el checkout conserva el grosor y solo
-   se acorta a 3/4 con .fin para leerse como terminación continua.) */
-.day-cell.multi-band .pill.grande {
-    height: 28px;
-    font-size: 12px;
-}
-.day-cell.multi-band .pill.grande img {
-    width: 20px;
-    height: 20px;
-}
 .day-cell.multi-band .pill img {
     width: 11px;
     height: 11px;
@@ -2459,6 +2454,8 @@ header {
 .day-cell.multi-band .pill .pill-name {
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 100%;
 }
 /* Conteos de personas en la tira: círculo blanco con total. */
 .day-cell.multi-band .pill .p-count {
@@ -2475,6 +2472,29 @@ header {
     padding: 0 3px;
     flex-shrink: 0;
     text-shadow: none;
+}
+
+/* Chip +N: resume las reservas que no caben en los carriles visibles.
+   Abre el drawer multi-reserva (mismo que el click del día). */
+.day-cell .band-more {
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    transform: translateX(-50%);
+    z-index: 12;
+    border: 0;
+    border-radius: 999px;
+    background: #374151;
+    color: #fff;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 2px 6px;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+}
+.day-cell .band-more:hover {
+    background: #111827;
 }
 
 /* Modo expandido: mini-lista inline cuando caen 3+ eventos el mismo día.
@@ -2555,23 +2575,19 @@ header {
     flex-shrink: 0;
 }
 
-/* Fila de montos del día: verde (arriendo) a la izquierda del azul
-   (tinaja). Anclada a la IZQUIERDA para partir en su día (a la derecha
-   el verde se derramaba al día anterior). El JS la ubica sobre la tira;
-   apilada solo en eventos de 1 día. */
+/* Montos del día: fila fija arriba-derecha, en columna (verde arriba,
+   azul abajo). Las tiras empiezan debajo, así los globitos nunca tapan
+   el nombre ni la franja. */
 .day-prices {
     position: absolute;
     top: 2px;
-    left: 2px;
+    right: 2px;
+    left: auto;
     display: flex;
-    gap: 3px;
-    align-items: center;
-    z-index: 11;
-}
-.day-prices.vertical {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: flex-end;
     gap: 2px;
+    z-index: 11;
 }
 .day-prices > .price-bubble,
 .day-prices > .extra-bubble {
