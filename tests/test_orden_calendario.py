@@ -103,3 +103,50 @@ def test_sin_modo_lista_para_reservas():
     html = _html()
     assert "eventosEseDia.length >= 3" not in html
     assert "expanded-day" not in html.split("function marcarDias")[1].split("PASO 2b")[0]
+
+
+def test_nombre_admin_usa_tira_continua_y_celda_angosta():
+    """El admin ve el nombre: sobre la tira si sigue, o solo y centrado."""
+    html = _html()
+    idx = html.find("function construirPildora")
+    assert idx != -1
+    bloque = html[idx:html.find("function pildorasVisibles", idx)]
+    assert "etiquetaLarga" in bloque
+    assert "label-largo" in bloque
+    assert "soloNombre" in bloque
+    assert "pill-solo-nombre" in bloque
+    assert "nombreMax" in bloque
+    assert "anchoCelda" in bloque
+
+    css = _css()
+    assert ".day-cell.multi-band .pill.label-largo .pill-name" in css
+    assert ".day-cell.multi-band .pill.pill-solo-nombre" in css
+
+
+def test_reajuste_bandas_al_cambiar_ancho():
+    """Si la grilla cambia de ancho, las etiquetas se recalculan."""
+    html = _html()
+    assert "new ResizeObserver" in html
+    assert "observarAnchoCalendario" in html
+    assert "reajustarBandasAlCambiarAncho" in html
+    assert "restaurarPildoras(cell)" in html
+
+
+def test_nombre_sin_tope_fijo_de_caracteres():
+    """El nombre se corta por ancho de franja, no por una regla fija."""
+    html = _html()
+    assert "substring(0, 4) + '...'" not in html
+    assert "substring(0, largo)" not in html
+    assert "Math.min(360" not in html
+
+    css = _css()
+    assert "max-width: 220px" not in css
+    assert "max-width: 140px" not in css
+
+
+def test_conteos_ceden_ante_nombre_completo():
+    """Si el nombre cabe sin insignias, se ocultan para no cortarlo."""
+    html = _html()
+    assert "nombreMaxSinConteos" in html
+    assert "countsEls.forEach(el => el.remove())" in html
+    assert "nameEl.scrollWidth <= maxSin + 1" in html

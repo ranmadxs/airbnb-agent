@@ -2142,12 +2142,16 @@
         function construirPildora(ev, carril, flags) {
             const f = flags || {};
             const layout = f.layout || layoutBandasMes || calcularLayoutBandas();
+            // El admin necesita leer el nombre completo. Si la tira sigue
+            // hacia los días siguientes, la etiqueta puede usar ese ancho
+            // (el fondo lo aportan las tiras de los días vecinos).
+            const etiquetaLarga = f.etiqueta === 'full' && f.der && (isAdmin || f.solo);
             const pill = document.createElement('div');
             pill.className = 'pill'
                 + (f.izq ? ' con-izq' : '')
                 + (f.der ? ' con-der' : '')
                 + (f.fin ? ' fin' : '')
-                + ((f.etiqueta === 'full' && f.der && f.solo) ? ' label-largo' : '');
+                + (etiquetaLarga ? ' label-largo' : '');
             const cid = ev.calendario_id || '';
             const cal = calendariosImagenes[cid] || {};
             const color = cal.color || getCalendarioColor(cid);
@@ -2173,35 +2177,69 @@
             let etiqueta = f.etiqueta || 'logo';
             if (etiqueta !== 'full' && etiqueta !== 'logo') etiqueta = 'nada';
             let dentro = '';
+            let nombreMax = 0;
+            let nombreMaxSinConteos = 0;
             if (etiqueta === 'full') {
-                // Si la tira continúa, nombre completo flotando sobre ella;
-                // si termina acá, cortado a la celda.
-                const largo = f.der ? 30 : 12;
-                let nombre = (ev.nombre_huesped || nombreCal.split(' ')[0] || ev.summary || '?').substring(0, largo);
+                // Nombre completo: el ancho disponible lo decide la franja,
+                // no un límite fijo de caracteres. Si no cabe, el CSS corta
+                // con puntos suspensivos al final del color disponible.
+                let nombre = (ev.nombre_huesped || nombreCal.split(' ')[0] || ev.summary || '?').trim();
                 // Conteos: personas (adultos+niños) y mascotas, sin "+" (ej. "2👤", "1🐾").
                 const ad = ev.adultos || 0, ni = ev.ninos || 0, ma = ev.mascotas || 0;
                 const per = ad + ni;
-                // En móvil el espacio es mínimo: con nombre largo y conteos,
-                // acortar a las primeras 4 letras + "..." (ej. "Andr...")
-                // para que la mascota siempre quepa.
-                if (window.innerWidth < 768 && (per > 1 || ma > 0) && nombre.length > 5) {
-                    nombre = nombre.substring(0, 4) + '...';
-                }
-                const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1).toLowerCase();
+                const logoAncho = logo ? 11 : 8;
+                const fijo = 12 + logoAncho + 4
+                    + (per > 1 ? 18 : 0)
+                    + (ma > 0 ? 18 : 0);
+                // Sin tira continua no hay fondo vecino donde estirar la
+                // etiqueta. Si el nombre no cabe junto al logo y los conteos,
+                // se muestra solo el nombre, centrado.
+                const soloNombre = isAdmin && !f.der && f.anchoCelda > 0
+                    && (f.anchoCelda - fijo) < 30;
+                // Preservar las mayúsculas del apellido; solo normalizar la
+                // primera letra si el nombre viene en minúsculas.
+                const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1);
                 let counts = '';
                 if (per > 1 || ma > 0) {
                     if (per > 0) counts += `<span class="p-count">${per}👤</span>`;
                     if (ma > 0) counts += `<span class="p-count">${ma}🐾</span>`;
                 }
-                dentro = `
-                    ${logo ? `<img src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : dot}
-                    <span class="pill-name">${ini}</span>${counts}
-                `;
+                // Ancho disponible hasta el checkout de la tira. Se descuenta
+                // logo, conteos y padding para no empujar las insignias fuera
+                // del color de la franja.
+                if (etiquetaLarga && f.dia && f.anchoCelda) {
+                    const dias = Math.max(1, Math.round(
+                        (new Date(ev.end + 'T00:00:00') - new Date(f.dia + 'T00:00:00')) / 86400000
+                    ) + 1);
+                    // El último día pinta hasta 3/4 de la celda. Sin tope fijo:
+                    // una tira larga debe poder mostrar el nombre completo.
+                    const anchoTira = f.anchoCelda * Math.max(1, dias - 0.25);
+                    nombreMax = Math.max(24, anchoTira - fijo);
+                    // Si el nombre no cabe junto a los conteos pero sí solo,
+                    // el nombre tiene prioridad sobre las insignias.
+                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + logoAncho + 4));
+                }
+                if (soloNombre) {
+                    pill.classList.add('pill-solo-nombre');
+                    dentro = `<span class="pill-name">${ini}</span>`;
+                } else {
+                    dentro = `
+                        ${logo ? `<img src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : dot}
+                        <span class="pill-name">${ini}</span>${counts}
+                    `;
+                }
             } else if (etiqueta === 'logo') {
                 dentro = `${logo ? `<img src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : dot}`;
             }
             // 'nada': tira limpia (solo, días intermedios).
             pill.innerHTML = dentro;
+            if (nombreMax > 0) {
+                const nameEl = pill.querySelector('.pill-name');
+                if (nameEl) nameEl.style.maxWidth = `${Math.round(nombreMax)}px`;
+            }
+            if (nombreMaxSinConteos > 0) {
+                pill.dataset.nombreMaxSinConteos = String(Math.round(nombreMaxSinConteos));
+            }
             pill.title = `${ev.nombre_huesped || ev.summary || ''} — ${nombreCal || cid || (ev.source || '')} — ${ev.start} → ${ev.end}`;
             if (isAdmin) {
                 pill.addEventListener('click', (e) => { e.stopPropagation(); abrirModalReservaPorId(ev.id); });
@@ -2262,9 +2300,25 @@
                     fin: esCheckout,
                     solo: layout.visibles === 1,
                     layout,
+                    dia,
+                    anchoCelda: cell.clientWidth || cell.getBoundingClientRect().width || 0,
                 });
                 pill.dataset.lane = lane;
                 cell.appendChild(pill);
+                // Ya está en el DOM: si el nombre quedó con puntos
+                // suspensivos por los conteos pero cabe sin ellos, se
+                // ocultan las insignias para mostrar el nombre completo.
+                const maxSin = parseFloat(pill.dataset.nombreMaxSinConteos || '');
+                if (maxSin > 0) {
+                    const nameEl = pill.querySelector('.pill-name');
+                    const countsEls = pill.querySelectorAll('.p-count');
+                    if (nameEl && countsEls.length
+                        && nameEl.scrollWidth > nameEl.clientWidth + 1
+                        && nameEl.scrollWidth <= maxSin + 1) {
+                        countsEls.forEach(el => el.remove());
+                        nameEl.style.maxWidth = `${Math.round(maxSin)}px`;
+                    }
+                }
             });
 
             if (ocultos.length) {
@@ -4705,8 +4759,44 @@
             }
         }
         
+        // El ancho de la grilla puede cambiar después del primer render
+        // (layout responsive, sidebar, rotación). Recalcular las tiras evita
+        // etiquetas medidas con un ancho viejo.
+        let observadorAnchoCalendario = null;
+        let ultimoAnchoGrilla = 0;
+        let reajusteBandasPendiente = false;
+
+        function reajustarBandasAlCambiarAncho() {
+            if (reajusteBandasPendiente) return;
+            reajusteBandasPendiente = true;
+            requestAnimationFrame(() => {
+                reajusteBandasPendiente = false;
+                const grid = document.getElementById('calendar-grid');
+                const ancho = grid ? Math.round(grid.clientWidth) : 0;
+                if (!ancho || ancho === ultimoAnchoGrilla) return;
+                ultimoAnchoGrilla = ancho;
+                layoutBandasMes = calcularLayoutBandas();
+                document.querySelectorAll('.day-cell[data-date]').forEach(cell => {
+                    if (cell._eventosDia) restaurarPildoras(cell);
+                });
+            });
+        }
+
+        function observarAnchoCalendario() {
+            const grid = document.getElementById('calendar-grid');
+            if (!grid || observadorAnchoCalendario) return;
+            ultimoAnchoGrilla = Math.round(grid.clientWidth);
+            if (typeof ResizeObserver !== 'undefined') {
+                observadorAnchoCalendario = new ResizeObserver(reajustarBandasAlCambiarAncho);
+                observadorAnchoCalendario.observe(grid);
+            } else {
+                window.addEventListener('resize', reajustarBandasAlCambiarAncho);
+            }
+        }
+
         // Inicializar: cargar mes (incluye gastos e ingresos) para tener datos al entrar
         function initCalendario() {
+            observarAnchoCalendario();
             (async () => {
                 try {
                     // Cargar filtros primero para que el primer cargarMes ya use el filtro correcto.
