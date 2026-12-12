@@ -4523,13 +4523,13 @@
                 valorEl.textContent = signo + '$' + balance.toLocaleString('es-CL');
             }
             
-            // Calcular estrellas: 1 por cada 100.000 pesos de beneficio (ingresos - gastos)
-            const estrellas = Math.max(0, Math.floor(balance / 100000));
+            // Calcular estrellas: 1 por cada 200.000 pesos de beneficio (ingresos - gastos)
+            const estrellas = Math.max(0, Math.floor(balance / 200000));
             
             // Mostrar estrellas (sin máximo)
             if (estrellasEl) {
                 estrellasEl.textContent = '⭐'.repeat(estrellas);
-                estrellasEl.title = estrellas > 0 ? `Beneficio $${balance.toLocaleString('es-CL')} (1⭐ cada $100.000)` : '';
+                estrellasEl.title = estrellas > 0 ? `Beneficio $${balance.toLocaleString('es-CL')} (1⭐ cada $200.000)` : '';
             }
             
             // Color y sello se aplican en aplicarColorYSelloTotalMes (usa API estadísticas)

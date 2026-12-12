@@ -113,7 +113,9 @@ function logoImg(cid, cls){
 }
 function diaDe(fecha){ return (fecha || '').slice(8, 10).replace(/^0/, '') || '?'; }
 function fechaWidget(r){
-    return `<div class="fecha-widget"><div class="fw-mes">${esc(r.mes || '')}</div><div class="fw-dias">${esc(diaDe(r.inicio))} → ${esc(diaDe(r.fin))}</div>${logoImg(r.calendario_id, 'fw-logo')}</div>`;
+    const cal = calLogos[r.calendario_id || ''] || {};
+    const color = cal.color || '#1d4ed8';
+    return `<div class="fecha-widget"><div class="fw-mes" style="background:${esc(color)}">${esc(r.mes || '')}</div><div class="fw-dias">${esc(diaDe(r.inicio))} → ${esc(diaDe(r.fin))}</div>${logoImg(r.calendario_id, 'fw-logo')}</div>`;
 }
 function fmt(n){ return '$' + (n||0).toLocaleString('es-CL'); }
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }

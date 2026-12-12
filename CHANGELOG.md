@@ -1,3 +1,9 @@
+## [3.11.2] - 2026-12-11
+### Fixed
+- Total del Mes: ahora muestra una estrella por cada **$200.000** de beneficio neto (antes una por cada $100.000).
+- Sello de ranking neto: incluye los pagos de arriendo, igual que la tarjeta Total del Mes y el ranking anual, para que la posición coincida con el neto real.
+- Ranking: los widgets de fecha de los clientes usan el color configurado de cada calendario (por ejemplo, Santiago Magno) en vez de azul fijo.
+
 ## [3.11.1] - 2026-12-11
 ### Fixed
 - Calendario: el admin ve el nombre completo del huésped también en móvil. El ancho de la etiqueta se calcula desde la franja (sin reglas fijas de recorte); si el nombre no cabe junto a los conteos pero sí solo, los conteos ceden. Las reservas de un día en celdas angostas muestran el nombre centrado. El layout se recalcula cuando cambia el ancho de la grilla.
