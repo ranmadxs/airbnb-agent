@@ -2405,14 +2405,9 @@ header {
 .day-cell.multi-band .pill.label-largo .pill-name {
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 220px;
+    /* El ancho real se calcula en JS según los días que ocupa la tira. */
+    max-width: none;
     flex-shrink: 0;
-}
-/* La etiqueta larga nunca ensancha la página en mobile (días cortados). */
-@media (max-width: 768px) {
-    .day-cell.multi-band .pill.label-largo .pill-name {
-        max-width: 140px;
-    }
 }
 /* Reserva de un solo día en celda angosta: el nombre es lo importante.
    Sin logo ni conteos, ocupa el ancho completo de la tira. */

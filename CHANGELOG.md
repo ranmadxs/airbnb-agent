@@ -1,6 +1,6 @@
 ## [3.11.1] - 2026-12-11
 ### Fixed
-- Calendario: el admin ve el nombre del huésped también en móvil. Si la tira continúa, la etiqueta usa el ancho de los días siguientes; si es de un solo día en una celda angosta, muestra solo el nombre. El layout se recalcula cuando cambia el ancho de la grilla.
+- Calendario: el admin ve el nombre completo del huésped también en móvil. El ancho de la etiqueta se calcula desde la franja (sin reglas fijas de recorte); si el nombre no cabe junto a los conteos pero sí solo, los conteos ceden. Las reservas de un día en celdas angostas muestran el nombre centrado. El layout se recalcula cuando cambia el ancho de la grilla.
 
 ## [3.11.0] - 2026-12-08
 ### Added
