@@ -143,6 +143,25 @@ def test_clientes_incluyen_reservas_con_fechas():
     assert juan["reservas"][0] == {"inicio": "2026-01-10", "fin": "2026-01-12", "mes": "Enero", "calendario_id": "c1"}
 
 
+def test_clientes_muestran_reserva_que_viene_del_anio_anterior():
+    """La ficha debe mostrar la parte del año que sí se prorratea (ej. Ene 1 → Ene 3)."""
+    from airbnb_agent.app import _ranking_anual
+
+    gastos = {m: {"agua": 0, "internet": 0, "gasolina": 0, "aseo": 0, "otros": 0, "electricidad": 0} for m in range(1, 13)}
+    ev = [{
+        "start": "2026-12-31", "end": "2027-01-03", "estado": "reservado",
+        "precio": 168185, "extra_valor": 0, "calendario_id": "paraiso_estacion_2",
+        "nombre_huesped": "Camila Pereira", "source": "admin",
+    }]
+    d = _ranking_anual(2027, ev, gastos)
+    camila = next(c for c in d["clientes_top"] if c["cliente"] == "Camila Pereira")
+    assert camila["ingresos"] == 126139
+    assert camila["reservas"] == [{
+        "inicio": "2027-01-01", "fin": "2027-01-03", "mes": "Enero",
+        "calendario_id": "paraiso_estacion_2",
+    }]
+
+
 def test_ranking_top15_clientes():
     from airbnb_agent.app import _ranking_anual
     gastos = {m: {"agua": 0, "internet": 0, "gasolina": 0, "aseo": 0, "otros": 0, "electricidad": 0} for m in range(1, 13)}

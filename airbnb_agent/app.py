@@ -1350,10 +1350,12 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
             slot = cli.setdefault(nombre, {'arriendo': 0, 'extras': 0, 'reservas': []})
             slot['arriendo'] += total_arriendo
             slot['extras'] += total_extras
-            if ev_start.year == year:
-                slot['reservas'].append({'inicio': ev.get('start', ''), 'fin': ev.get('end', ''),
-                                         'mes': MESES_ES[ev_start.month],
-                                         'calendario_id': ev.get('calendario_id') or '__legacy__'})
+            # Si la reserva viene del año anterior, la ficha del ranking debe
+            # empezar el 1 de enero: es la parte que se prorratea en este año.
+            inicio_visible = max(ev_start, date(year, 1, 1))
+            slot['reservas'].append({'inicio': inicio_visible.isoformat(), 'fin': ev.get('end', ''),
+                                     'mes': MESES_ES[inicio_visible.month],
+                                     'calendario_id': ev.get('calendario_id') or '__legacy__'})
     nombres_cal = {c['calendario_id']: c.get('nombre') or c['calendario_id'] for c in obtener_todos_calendarios()}
     calendarios = []
     for cid, v in ing_por_cal.items():
