@@ -126,6 +126,27 @@ class TestCalendarioExtras:
         assert 'title="Pago confirmado"' in html
         assert 'title="Pago pendiente"' in html
 
+    def test_estacionamiento_con_valor_cero_se_muestra_igual_que_con_valor(self, app_module, logged_in_flask_client):
+        """Un Estacionamiento de $0 sigue siendo un extra reservado, no Ninguno."""
+        app_module.db_service.obtener_eventos_formato_ical.return_value = [
+            _evento("Estacionamiento", 0, id="r0", nombre_huesped="Beto",
+                    extra_pago_confirmado=False),
+        ]
+
+        html = logged_in_flask_client.get("/").get_data(as_text=True)
+
+        assert "Estacionamiento: $0 🚗" in html
+        assert 'title="Pago pendiente"' in html
+
+    def test_anonimo_muestra_estacionamiento_con_valor_cero(self, app_module, flask_client):
+        app_module.db_service.obtener_eventos_formato_ical.return_value = [
+            _evento("Estacionamiento", 0, id="r0", nombre_huesped="Beto"),
+        ]
+
+        html = flask_client.get("/").get_data(as_text=True)
+
+        assert "🚗 Estacionamiento reservado" in html
+
     def test_anonimo_muestra_concepto_reservado_sin_montos(self, app_module, flask_client):
         app_module.db_service.obtener_eventos_formato_ical.return_value = [
             _evento("Tinaja", 19_000, id="r1", nombre_huesped="Ana"),

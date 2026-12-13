@@ -325,6 +325,8 @@
                                 {% set cal_logo_url = cal_imagen.get('logo_url') or '' %}
                                 {% set cal_thumb = cal_imagen.get('thumbnail') or '' %}
                                 {% set cal_color = cal_imagen.get('color') or '#9ca3af' %}
+                                {# El extra existe por su concepto, aunque su valor sea $0. #}
+                                {% set tiene_extra = (event.extra_concepto or '')|trim or event.extra_valor %}
                                 {% if cal_logo_url %}
                                 <img class="reservation-logo" src="{{ cal_logo_url }}" alt="" loading="lazy" style="border-color: {{ cal_color }};">
                                 {% elif cal_thumb %}
@@ -409,21 +411,21 @@
                                     <span class="guest-badge pets" title="Mascotas"><span class="pet-icon">🐾</span> {{ event.mascotas or 0 }}</span>
                                 </div>
                                 {% if is_logged_in %}
-                                    {% if event.precio or event.extra_valor %}
+                                    {% if event.precio or tiene_extra %}
                                     <div class="price-row">
                                         {% if event.precio %}
                                         <span class="price-value price-main">💰 ${{ "{:,.0f}".format(event.precio).replace(",", ".") }}</span>
                                         {% endif %}
-                                        {% if event.extra_valor %}
+                                        {% if tiene_extra %}
                                         {% set extra = extra_meta(event.extra_concepto) %}
                                         <span class="price-value price-extra" title="{{ extra.label }}">
-                                            ➕ {{ extra.label }}: ${{ "{:,.0f}".format(event.extra_valor).replace(",", ".") }} {{ extra.emoji }}
+                                            ➕ {{ extra.label }}: ${{ "{:,.0f}".format(event.extra_valor or 0).replace(",", ".") }} {{ extra.emoji }}
                                             {% if event.extra_pago_confirmado %}<span class="pago-tinaja-ok" title="Pago confirmado">✓</span>{% else %}<span class="pago-tinaja-pendiente" title="Pago pendiente">⏳</span>{% endif %}
                                         </span>
                                         {% endif %}
                                     </div>
                                     {% endif %}
-                                {% elif event.extra_valor %}
+                                {% elif tiene_extra %}
                                 {% set extra = extra_meta(event.extra_concepto) %}
                                 <div class="price-row">
                                     <span class="price-value price-extra-reserved">{{ extra.emoji }} {{ extra.reservado }}</span>
