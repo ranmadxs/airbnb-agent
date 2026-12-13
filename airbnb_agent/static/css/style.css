@@ -2813,6 +2813,22 @@ header {
     gap: 10px;
 }
 
+.calendar-badge {
+    display: inline-block;
+    max-width: 14rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: #eef2f7;
+    color: #374151;
+    font-size: 0.78em;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
 .type-badge {
     font-size: 0.85em;
     font-weight: 600;
@@ -3532,7 +3548,7 @@ header {
     text-align: center;
     font-size: 0.9em;
     color: white;
-    background: var(--airbnb-red);
+    background: var(--cal-color, var(--airbnb-red));
     text-decoration: none;
     padding: 10px 16px;
     border-radius: 8px;
@@ -3541,7 +3557,7 @@ header {
 }
 
 .reservation-link-btn:hover {
-    background: #e04e53;
+    filter: brightness(0.92);
     transform: translateY(-1px);
 }
 
@@ -4235,7 +4251,11 @@ footer {
         flex-wrap: wrap;
         gap: 8px;
     }
-    
+
+    .calendar-badge {
+        max-width: 100%;
+    }
+
     .type-badge {
         font-size: 0.8em;
         padding: 4px 10px;

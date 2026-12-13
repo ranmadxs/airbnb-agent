@@ -1,3 +1,11 @@
+## [3.11.4] - 2026-12-12
+### Fixed
+- Calendarios nuevos: se recargan desde MongoDB antes de cada request, evitando que una instancia con memoria vieja (por ejemplo, Vercel) no los incluya al descargar iCal.
+- Al crear o editar un calendario con URL iCal, se sincroniza inmediatamente **solo ese calendario** y se guardan sus reservas en MongoDB. Antes había que esperar una recarga posterior y el calendario nuevo podía quedar sin sincronizar.
+- Al crear un calendario queda activo en el filtro persistido (localStorage/URL), así sus reservas siguen visibles después de recargar. Antes un filtro guardado podía dejarlo oculto.
+- Calendario de Ocupación: cada tarjeta muestra el nombre de su calendario (por ejemplo **Paraíso Estación 2**) y el botón **Ver en Airbnb** usa el color configurado del calendario en vez del rojo fijo. Solo esa franja cambia de color.
+- Ranking anual: las reservas que vienen del año anterior ahora muestran en la ficha del cliente el tramo que corresponde al año consultado (por ejemplo, del 31/12 al 03/01 se muestra **Enero 1 → 3**), igual que el prorrateo de ingresos.
+
 ## [3.11.3] - 2026-12-12
 ### Fixed
 - Calendario: un extra con concepto (por ejemplo **Estacionamiento**) ahora se muestra también cuando su valor es **$0**, tanto en la vista admin como en la pública. Antes se ocultaba como si no existiera.

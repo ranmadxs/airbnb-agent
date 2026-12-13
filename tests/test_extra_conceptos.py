@@ -163,6 +163,33 @@ class TestCalendarioExtras:
         assert "$5.000" not in html
         assert "$8.000" not in html
 
+    def test_tarjeta_muestra_nombre_calendario_y_color_en_boton_airbnb(
+        self, app_module, logged_in_flask_client
+    ):
+        app_module.airbnb_service.calendars = [
+            {
+                "calendario_id": "paraiso_estacion_2",
+                "nombre": "Paraíso Estación 2",
+                "source": "airbnb",
+                "url": "https://example.com/p.ics",
+                "color": "#0ea5e9",
+            },
+        ]
+        app_module.db_service.listar_calendarios.return_value = []
+        app_module.db_service.obtener_eventos_formato_ical.return_value = [
+            _evento(
+                id="r-cal",
+                nombre_huesped="Camila",
+                calendario_id="paraiso_estacion_2",
+                reservation_url="https://www.airbnb.com/hosting/reservations/details/ABC123",
+            ),
+        ]
+
+        html = logged_in_flask_client.get("/").get_data(as_text=True)
+
+        assert '<span class="calendar-badge">Paraíso Estación 2</span>' in html
+        assert 'class="reservation-link-btn" style="--cal-color: #0ea5e9;"' in html
+
     def test_modal_incluye_selector_y_texto_otro(self, app_module, logged_in_flask_client):
         app_module.db_service.obtener_eventos_formato_ical.return_value = []
 

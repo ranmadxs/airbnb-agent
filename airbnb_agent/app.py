@@ -238,6 +238,19 @@ def obtener_todos_calendarios() -> list:
     return airbnb_service.calendars
 
 
+@app.before_request
+def _cargar_calendarios_dinamicos():
+    """Refresca desde MongoDB los calendarios creados por admin.
+
+    En Vercel cada instancia tiene su propia memoria. Sin esto, un calendario
+    nuevo podía no estar en `airbnb_service.calendars` al hacer el fetch iCal
+    (y por eso sus reservas nunca se sincronizaban). Se ejecuta antes de cada
+    request; los archivos estáticos no lo necesitan.
+    """
+    if request.endpoint != 'static':
+        obtener_todos_calendarios()
+
+
 def _color_calendario(calendario: dict, indice: int) -> str:
     """Color propio del calendario si trae uno válido, si no paleta por índice."""
     c = (calendario.get('color') or '').strip().lower()
@@ -1337,10 +1350,12 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
             slot = cli.setdefault(nombre, {'arriendo': 0, 'extras': 0, 'reservas': []})
             slot['arriendo'] += total_arriendo
             slot['extras'] += total_extras
-            if ev_start.year == year:
-                slot['reservas'].append({'inicio': ev.get('start', ''), 'fin': ev.get('end', ''),
-                                         'mes': MESES_ES[ev_start.month],
-                                         'calendario_id': ev.get('calendario_id') or '__legacy__'})
+            # Si la reserva viene del año anterior, la ficha del ranking debe
+            # empezar el 1 de enero: es la parte que se prorratea en este año.
+            inicio_visible = max(ev_start, date(year, 1, 1))
+            slot['reservas'].append({'inicio': inicio_visible.isoformat(), 'fin': ev.get('end', ''),
+                                     'mes': MESES_ES[inicio_visible.month],
+                                     'calendario_id': ev.get('calendario_id') or '__legacy__'})
     nombres_cal = {c['calendario_id']: c.get('nombre') or c['calendario_id'] for c in obtener_todos_calendarios()}
     calendarios = []
     for cid, v in ing_por_cal.items():
@@ -1647,6 +1662,38 @@ def _leer_campos_calendario():
     return {"nombre": nombre, "source": source, "url": url, "color": color}, archivo, None
 
 
+def _sincronizar_calendario_dinamico(calendario_id: str) -> dict:
+    """Sincroniza solo un calendario recién creado/editado.
+
+    No propaga errores al alta: el calendario ya quedó guardado y se puede
+    reintentar en la próxima carga. Retorna un resumen para el frontend.
+    """
+    try:
+        obtener_todos_calendarios()
+        cfg = next(
+            (c for c in airbnb_service.calendars
+             if c.get('calendario_id') == calendario_id),
+            None,
+        )
+        if cfg is None:
+            return {"success": False, "error": "Calendario no encontrado"}
+        if not (cfg.get('url') or '').strip():
+            return {"success": True, "omitido": True, "eventos": 0,
+                    "guardados": 0}
+        eventos = airbnb_service.fetch_calendar(calendario_id)
+        if eventos is None:
+            return {"success": False,
+                    "error": "No se pudo descargar el iCal del calendario"}
+        resultado = db_service.forzar_sync(eventos, get_audit_info())
+        if resultado.get('error'):
+            return {"success": False, "eventos": len(eventos),
+                    "error": resultado['error']}
+        return {"success": True, "eventos": len(eventos),
+                "guardados": resultado.get('guardados', 0)}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+
 @app.route('/api/calendarios', methods=['POST'])
 @login_required
 def api_calendarios_crear():
@@ -1679,6 +1726,7 @@ def api_calendarios_crear():
 
     obtener_todos_calendarios()  # refresca memoria (fetch/validación/filtros)
     respuesta = {"success": True, **resultado}
+    respuesta["sync"] = _sincronizar_calendario_dinamico(slug)
     if resultado.get('tiene_logo'):
         respuesta["logo_url"] = f"/api/calendarios/{slug}/logo"
     return jsonify(respuesta)
@@ -1727,6 +1775,7 @@ def api_calendarios_editar(calendario_id):
 
     obtener_todos_calendarios()
     respuesta = {"success": True, **resultado}
+    respuesta["sync"] = _sincronizar_calendario_dinamico(slug)
     if resultado.get('tiene_logo'):
         respuesta["logo_url"] = f"/api/calendarios/{slug}/logo"
     return jsonify(respuesta)
