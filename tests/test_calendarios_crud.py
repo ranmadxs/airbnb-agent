@@ -8,6 +8,8 @@ from __future__ import annotations
 import io
 from unittest.mock import MagicMock
 
+import pytest
+
 from airbnb_agent.services.database import DatabaseService
 
 
@@ -95,6 +97,134 @@ def test_fetch_ignora_calendario_sin_url():
     svc.cached_events = []
     svc.status = {}
     assert svc.fetch_events() == []
+
+
+def test_fetch_calendar_descarga_solo_el_calendario_pedido():
+    from airbnb_agent.services.airbnb_calendar import CalendarService
+    svc = CalendarService.__new__(CalendarService)
+    svc.calendars = [
+        {"calendario_id": "nuevo", "nombre": "Nuevo", "source": "airbnb",
+         "url": "https://example.com/nuevo.ics"},
+        {"calendario_id": "otro", "nombre": "Otro", "source": "airbnb",
+         "url": "https://example.com/otro.ics"},
+    ]
+    svc.last_fetch = None
+    svc.cached_events = []
+    svc.status = {"global": {}, "per_calendar": {}}
+    llamados = []
+
+    def fake_fetch_one(cfg):
+        llamados.append(cfg["calendario_id"])
+        return [{"start": "2099-06-10", "end": "2099-06-12",
+                 "source": "airbnb", "calendario_id": "nuevo"}]
+
+    svc._fetch_one = fake_fetch_one
+    events = svc.fetch_calendar("nuevo")
+
+    assert llamados == ["nuevo"]
+    assert events[0]["calendario_id"] == "nuevo"
+    assert svc.status["per_calendar"]["nuevo"]["connected"] is True
+    assert svc.status["per_calendar"]["nuevo"]["events_count"] == 1
+    assert "otro" not in svc.status["per_calendar"]
+
+
+def test_fetch_calendar_sin_url_no_descarga():
+    from airbnb_agent.services.airbnb_calendar import CalendarService
+    svc = CalendarService.__new__(CalendarService)
+    svc.calendars = [
+        {"calendario_id": "manual", "nombre": "Manual", "source": "otro", "url": ""},
+    ]
+    svc.last_fetch = None
+    svc.cached_events = []
+    svc.status = {"global": {}, "per_calendar": {}}
+    svc._fetch_one = lambda cfg: pytest.fail("no debe descargar un calendario sin URL")
+
+    assert svc.fetch_calendar("manual") is None
+    assert "manual" not in svc.status["per_calendar"]
+
+
+def test_request_carga_calendarios_dinamicos_antes_de_fetch(
+    flask_client, app_module
+):
+    """Un calendario recién creado en Atlas debe estar en memoria antes del fetch."""
+    app_module.airbnb_service.calendars = [
+        {"calendario_id": "env_uno", "nombre": "Env", "source": "airbnb",
+         "url": "https://example.com/env.ics"},
+    ]
+    app_module.db_service.listar_calendarios.return_value = [
+        {"calendario_id": "nuevo", "nombre": "Nuevo", "source": "airbnb",
+         "url": "https://example.com/nuevo.ics", "dinamico": True},
+    ]
+    vistos = {}
+
+    def fake_fetch():
+        vistos["ids"] = [c["calendario_id"] for c in app_module.airbnb_service.calendars]
+        return []
+
+    app_module.airbnb_service.fetch_events.side_effect = fake_fetch
+    response = flask_client.get("/api/events")
+
+    assert response.status_code == 200
+    assert "nuevo" in vistos["ids"]
+
+
+def test_api_status_incluye_calendarios_dinamicos(flask_client, app_module):
+    app_module.airbnb_service.calendars = [
+        {"calendario_id": "env_uno", "nombre": "Env", "source": "airbnb",
+         "url": "https://example.com/env.ics"},
+    ]
+    app_module.db_service.listar_calendarios.return_value = [
+        {"calendario_id": "nuevo", "nombre": "Nuevo", "source": "airbnb",
+         "url": "https://example.com/nuevo.ics", "dinamico": True},
+    ]
+    app_module.db_service.get_status.return_value = {
+        "configured": False, "connected": False,
+    }
+
+    response = flask_client.get("/api/status")
+
+    assert response.status_code == 200
+    ids = [c["calendario_id"] for c in app_module.airbnb_service.calendars]
+    assert "nuevo" in ids
+
+
+def test_post_calendario_sincroniza_solo_el_calendario_nuevo(
+    logged_in_flask_client, app_module
+):
+    app_module.airbnb_service.calendars = [
+        {"calendario_id": "env_uno", "nombre": "Env", "source": "airbnb",
+         "url": "https://example.com/env.ics"},
+    ]
+    app_module.db_service.listar_calendarios.return_value = [
+        {"calendario_id": "casa_lago", "nombre": "Casa Lago", "source": "airbnb",
+         "url": "https://example.com/x.ics", "dinamico": True},
+    ]
+    app_module.db_service.guardar_calendario.return_value = {
+        "success": True, "calendario_id": "casa_lago", "nombre": "Casa Lago",
+        "tiene_logo": False,
+    }
+    evento = {
+        "start": "2099-06-10", "end": "2099-06-12", "source": "airbnb",
+        "calendario_id": "casa_lago",
+    }
+    app_module.airbnb_service.fetch_calendar.return_value = [evento]
+    app_module.db_service.forzar_sync.return_value = {
+        "guardados": 1, "cancelados": 0,
+    }
+
+    response = logged_in_flask_client.post(
+        "/api/calendarios",
+        json={"nombre": "Casa Lago", "source": "airbnb",
+              "url": "https://example.com/x.ics", "color": "#ff0000"},
+    )
+
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["sync"]["success"] is True
+    assert data["sync"]["eventos"] == 1
+    app_module.airbnb_service.fetch_calendar.assert_called_once_with("casa_lago")
+    app_module.db_service.forzar_sync.assert_called_once()
+    assert app_module.db_service.forzar_sync.call_args.args[0] == [evento]
 
 
 def test_guardar_calendario_con_logo_binario(monkeypatch):

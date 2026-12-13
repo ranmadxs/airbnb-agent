@@ -271,6 +271,36 @@ class CalendarService:
 
         return all_events
 
+    def fetch_calendar(self, calendario_id: str) -> list | None:
+        """Descarga un solo calendario por id y actualiza su estado.
+
+        Retorna la lista de eventos (puede ser vacía) o None si el calendario
+        no existe, no tiene URL o falla la descarga. No reemplaza
+        ``cached_events`` global: el sync posterior solo debe tocar ese
+        calendario.
+        """
+        cfg = next(
+            (c for c in self.calendars if c.get('calendario_id') == calendario_id),
+            None,
+        )
+        if cfg is None or not (cfg.get('url') or '').strip():
+            return None
+
+        now = datetime.now().isoformat()
+        events = self._fetch_one(cfg)
+        self.status.setdefault('per_calendar', {})[calendario_id] = {
+            "connected": events is not None,
+            "last_check": now,
+            "events_count": len(events) if events is not None else 0,
+            "error": None if events is not None else "fetch_failed",
+            "url": cfg.get('url', ''),
+            "source": cfg.get('source', ''),
+            "nombre": cfg.get('nombre', ''),
+        }
+        if events is not None:
+            self.last_fetch = datetime.now()
+        return events
+
     def _parse_event(self, component, calendar_cfg: dict) -> dict | None:
         """Parsea un VEVENT y lo taggea con source + calendario_id."""
         start = component.get('dtstart')

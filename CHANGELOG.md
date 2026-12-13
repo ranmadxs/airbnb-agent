@@ -1,3 +1,8 @@
+## [3.11.4] - 2026-12-12
+### Fixed
+- Calendarios nuevos: se recargan desde MongoDB antes de cada request, evitando que una instancia con memoria vieja (por ejemplo, Vercel) no los incluya al descargar iCal.
+- Al crear o editar un calendario con URL iCal, se sincroniza inmediatamente **solo ese calendario** y se guardan sus reservas en MongoDB. Antes había que esperar una recarga posterior y el calendario nuevo podía quedar sin sincronizar.
+
 ## [3.11.3] - 2026-12-12
 ### Fixed
 - Calendario: un extra con concepto (por ejemplo **Estacionamiento**) ahora se muestra también cuando su valor es **$0**, tanto en la vista admin como en la pública. Antes se ocultaba como si no existiera.
