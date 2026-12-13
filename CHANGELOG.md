@@ -2,6 +2,8 @@
 ### Fixed
 - Calendarios nuevos: se recargan desde MongoDB antes de cada request, evitando que una instancia con memoria vieja (por ejemplo, Vercel) no los incluya al descargar iCal.
 - Al crear o editar un calendario con URL iCal, se sincroniza inmediatamente **solo ese calendario** y se guardan sus reservas en MongoDB. Antes había que esperar una recarga posterior y el calendario nuevo podía quedar sin sincronizar.
+- Al crear un calendario queda activo en el filtro persistido (localStorage/URL), así sus reservas siguen visibles después de recargar. Antes un filtro guardado podía dejarlo oculto.
+- Calendario de Ocupación: cada tarjeta muestra el nombre de su calendario (por ejemplo **Paraíso Estación 2**) y el botón **Ver en Airbnb** usa el color configurado del calendario en vez del rojo fijo. Solo esa franja cambia de color.
 
 ## [3.11.3] - 2026-12-12
 ### Fixed

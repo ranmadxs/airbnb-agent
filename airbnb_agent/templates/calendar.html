@@ -296,12 +296,14 @@
                                 {% set cal_logo_url = cal_imagen.get('logo_url') or '' %}
                                 {% set cal_thumb = cal_imagen.get('thumbnail') or '' %}
                                 {% set cal_color = cal_imagen.get('color') or '#d97706' %}
+                                {% set cal_nombre = cal_imagen.get('nombre') or '' %}
                                 {% if cal_logo_url %}
                                 <img class="reservation-logo" src="{{ cal_logo_url }}" alt="" loading="lazy" style="border-color: {{ cal_color }};">
                                 {% elif cal_thumb %}
                                 <img class="reservation-logo" src="{{ url_for('static', filename=cal_thumb) }}" alt="" loading="lazy" style="border-color: {{ cal_color }};">
                                 {% endif %}
                                 <div class="reservation-type">
+                                    {% if cal_nombre %}<span class="calendar-badge">{{ cal_nombre }}</span>{% endif %}
                                     <span class="type-badge arriendo-pago">💰 Pago arriendo</span>
                                     <span class="nights-badge">1 día</span>
                                 </div>
@@ -325,6 +327,8 @@
                                 {% set cal_logo_url = cal_imagen.get('logo_url') or '' %}
                                 {% set cal_thumb = cal_imagen.get('thumbnail') or '' %}
                                 {% set cal_color = cal_imagen.get('color') or '#9ca3af' %}
+                                {% set cal_nombre = cal_imagen.get('nombre') or '' %}
+                                {% set cal_link_color = cal_imagen.get('color') or '#dc2626' %}
                                 {# El extra existe por su concepto, aunque su valor sea $0. #}
                                 {% set tiene_extra = (event.extra_concepto or '')|trim or event.extra_valor %}
                                 {% if cal_logo_url %}
@@ -373,6 +377,7 @@
                                 {% endif %}
                                 
                                 <div class="reservation-type">
+                                    {% if cal_nombre %}<span class="calendar-badge">{{ cal_nombre }}</span>{% endif %}
                                     {% if is_deleted %}
                                         <span class="type-badge deleted">🗑️ Eliminado</span>
                                     {% elif is_canceled %}
@@ -450,7 +455,7 @@
                                     <span class="codigo-badge" title="Código de reserva">🔖 {{ event.codigo_reserva }}</span>
                                     {% endif %}
                                     {% if event.reservation_url and is_logged_in %}
-                                    <a href="{{ event.reservation_url }}" target="_blank" class="reservation-link-btn">
+                                    <a href="{{ event.reservation_url }}" target="_blank" class="reservation-link-btn" style="--cal-color: {{ cal_link_color }};">
                                         Ver en Airbnb ↗
                                     </a>
                                     {% else %}
@@ -1449,6 +1454,7 @@
                 calendariosImagenes = {};
                 calendariosDisponibles.forEach(c => {
                     calendariosImagenes[c.calendario_id] = {
+                        nombre: c.nombre || '',
                         logo: c.logo || '',
                         thumbnail: c.thumbnail || '',
                         logo_url: c.logo_url || '',
@@ -1608,6 +1614,18 @@
             });
         }
 
+        function persistirFiltrosCalendario() {
+            // Guarda el filtro para que un calendario recién creado siga
+            // visible después de recargar (localStorage y URL).
+            try {
+                localStorage.setItem('calendar_filters_v3', JSON.stringify({
+                    calendario_ids: Array.from(calendariosActivos),
+                    include_legacy: includeLegacy
+                }));
+            } catch {}
+            updateUrlFilter();
+        }
+
         function onFilterChipClick(btn) {
             const action = btn.dataset.calAction;
             if (action === 'all') {
@@ -1622,13 +1640,7 @@
                     calendariosActivos.add(cid);
                 }
             }
-            // Persistir en localStorage
-            try {
-                localStorage.setItem('calendar_filters_v3', JSON.stringify({
-                    calendario_ids: Array.from(calendariosActivos),
-                    include_legacy: includeLegacy
-                }));
-            } catch {}
+            persistirFiltrosCalendario();
             renderFilterBar();
             // Refetch del mes con filtro nuevo
             cargarMes(currentYear, currentMonth);
@@ -1779,6 +1791,12 @@
         // mes actual). Se inyectan como filas genéricas de 1 día para que la
         // lista los muestre; los filtros por mes/calendario los procesan igual
         // que al resto (se llaman después en cargarMes).
+        function escaparHtml(valor) {
+            return String(valor ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[c]);
+        }
+
         function asegurarPagosEnLista() {
             if (!isAdmin) return;
             const list = document.getElementById('reservations-list');
@@ -1794,6 +1812,7 @@
                 const calImg = calendariosImagenes[cid] || {};
                 const logoPath = calLogoUrl(calImg);
                 const calColor = calImg.color || '#d97706';
+                const calNombre = calImg.nombre || '';
                 const item = document.createElement('div');
                 item.className = 'reservation-item is-reservation is-arriendo-pago';
                 item.dataset.start = pago.start;
@@ -1807,6 +1826,7 @@
                 item.innerHTML = `
                     ${logoPath ? `<img class="reservation-logo" src="${logoPath}" alt="" loading="lazy" style="border-color: ${calColor};">` : ''}
                     <div class="reservation-type">
+                        ${calNombre ? `<span class="calendar-badge">${escaparHtml(calNombre)}</span>` : ''}
                         <span class="type-badge arriendo-pago">💰 Pago arriendo</span>
                         <span class="nights-badge">1 día</span>
                     </div>
@@ -2858,7 +2878,7 @@
                 card.innerHTML = `
                     <div class="multi-reserva-card-header">
                         ${thumbD ? `<img class="multi-reserva-thumb" src="${thumbD}" alt="" loading="lazy" style="border-color: ${colD};" onerror="this.remove()">` : '<span class="multi-reserva-dot"></span>'}
-                        <span class="multi-reserva-source">${sourceIcon} ${r.calendario_id || r.source || ''}</span>
+                        <span class="multi-reserva-source">${sourceIcon} ${escaparHtml(nombreCalD || r.calendario_id || r.source || '')}</span>
                         <span class="multi-reserva-estado estado-${r.estado}">${r.estado}</span>
                     </div>
                     <div class="multi-reserva-card-body">
@@ -3098,6 +3118,7 @@
                 await loadCalendarFilters();
                 calendariosActivos.add(data.calendario_id);
                 renderFilterBar();
+                persistirFiltrosCalendario();
                 await cargarMes(currentYear, currentMonth);
             } catch (ex) {
                 err.textContent = ex.message;
@@ -3123,6 +3144,7 @@
                 }
                 calendariosActivos.delete(calendarioId);
                 await loadCalendarFilters();
+                persistirFiltrosCalendario();
                 await cargarMes(currentYear, currentMonth);
             } catch (ex) {
                 alert(ex.message);
