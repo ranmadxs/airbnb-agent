@@ -2001,23 +2001,7 @@ header {
     border: 1px solid var(--border-color);
 }
 
-.day-cell.reserved::after,
-.day-cell.blocked.reserved::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: -2px;
-    right: -2px;
-    width: auto;
-    height: 28px;
-    background: #222222;
-    transform: translateY(-50%);
-    z-index: 1;
-    border-radius: 0;
-}
-
-/* Asegurar franja negra en días reservados con bloqueo (no check-in) */
-.day-cell.blocked.reserved:not(.checkin)::after {
+.day-cell.reserved::after {
     content: '';
     position: absolute;
     top: 50%;
@@ -2032,9 +2016,7 @@ header {
 }
 
 .day-cell.reserved .day-number,
-.day-cell.blocked.reserved .day-number,
 .day-cell.checkin .day-number,
-.day-cell.blocked.checkin .day-number,
 .day-cell.reserved.weekend .day-number,
 .day-cell.checkin.weekend .day-number,
 .day-cell.reserved.today .day-number,
@@ -2058,9 +2040,7 @@ header {
 }
 
 /* Check-in: inicio de franja con borde azul */
-.day-cell.checkin::after,
-.day-cell.blocked.checkin::after,
-.day-cell.blocked.reserved.checkin::after {
+.day-cell.checkin::after {
     content: '';
     position: absolute;
     top: 50%;
@@ -2273,11 +2253,7 @@ header {
     color: #fbbf24;
 }
 
-/* Día bloqueado (antes/después de reserva) */
-.day-cell.blocked {
-    background: #e5e5e5;
-    border: 1px solid #ccc;
-}
+/* Día bloqueado: ya no se pinta en la grilla. */
 
 .day-cell .canceled-day-cross {
     position: absolute;
@@ -2287,15 +2263,6 @@ header {
     color: #dc2626;
     font-weight: bold;
     z-index: 3;
-}
-
-.day-cell.blocked .day-number {
-    color: #888;
-}
-
-/* Cuando tiene bloqueo Y reserva, mostrar fondo gris con franja negra */
-.day-cell.blocked.reserved {
-    background: #d5d5d5;
 }
 
 .day-cell.today {
@@ -2350,8 +2317,7 @@ header {
  */
 
 /* Reset del ::after en multi-band (la franja única no se usa) */
-.day-cell.multi-band.reserved::after,
-.day-cell.multi-band.blocked.reserved::after {
+.day-cell.multi-band.reserved::after {
     display: none !important;
 }
 
@@ -2673,11 +2639,6 @@ header {
     width: 28px;
     border-radius: 999px;
     background: linear-gradient(90deg, #2563eb 0 50%, #dc2626 50% 100%);
-}
-
-.legend-color.blocked {
-    background: #f0f0f0;
-    border: 1px solid #ddd;
 }
 
 .legend-color.today {
@@ -3986,8 +3947,7 @@ footer {
         font-weight: 600;
     }
     
-    .day-cell.reserved::after,
-    .day-cell.blocked.reserved::after {
+    .day-cell.reserved::after {
         height: 22px !important;
         left: -3px !important;
         right: -3px !important;
@@ -3997,7 +3957,6 @@ footer {
     }
     
     .day-cell.checkin::after,
-    .day-cell.blocked.checkin::after,
     .day-cell.reserved.checkin::after,
     .day-cell.from-cache.checkin::after {
         height: 22px !important;
@@ -4009,8 +3968,7 @@ footer {
     }
     
     .day-cell.checkout-day::after,
-    .day-cell.reserved.checkout-day::after,
-    .day-cell.blocked.checkout-day::after {
+    .day-cell.reserved.checkout-day::after {
         height: 22px !important;
         left: -3px !important;
         right: 25% !important;

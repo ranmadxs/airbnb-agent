@@ -219,26 +219,36 @@ class DatabaseService:
         # 3. Obtener reservas protegidas (readonly=True) para no sobrescribirlas.
         # 3.5.1: scope por calendario_id — una protegida de paraiso no bloquea
         # a santiago (paralelas legítimas). Solo bloquea su mismo calendario.
-        reservas_protegidas = set()
         reservas_protegidas_rangos = []
         try:
-            for doc in self.reservas.find({"readonly": True}, {"event_start": 1, "event_end": 1, "calendario_id": 1}):
+            for doc in self.reservas.find({"readonly": True}, {"event_start": 1, "event_end": 1, "calendario_id": 1, "codigo_reserva": 1, "estado": 1}):
                 cid_p = doc.get('calendario_id')
-                reservas_protegidas.add((cid_p, doc['event_start'], doc['event_end']))
                 prot_start = datetime.strptime(doc['event_start'], "%Y-%m-%d")
                 prot_end = datetime.strptime(doc['event_end'], "%Y-%m-%d")
-                reservas_protegidas_rangos.append((cid_p, prot_start, prot_end))
+                reservas_protegidas_rangos.append((
+                    cid_p, prot_start, prot_end,
+                    (doc.get('codigo_reserva') or '').strip(),
+                    doc.get('estado') or '',
+                ))
         except Exception as e:
             print(f"❌ Error obteniendo reservas protegidas: {e}")
 
-        def superpone_con_protegida(start_str, end_str, calendario_id=None):
+        def superpone_con_protegida(start_str, end_str, calendario_id=None, codigo=None):
             try:
                 start = datetime.strptime(start_str, "%Y-%m-%d")
                 end = datetime.strptime(end_str, "%Y-%m-%d")
-                for cid_p, prot_start, prot_end in reservas_protegidas_rangos:
+                for cid_p, prot_start, prot_end, prot_codigo, prot_estado in reservas_protegidas_rangos:
                     if cid_p != calendario_id:
                         continue
                     if start < prot_end and end > prot_start:
+                        # Una reserva nueva de iCal con OTRO código es una
+                        # re-reserva distinta, no la misma reserva protegida.
+                        # Si la protegida fue eliminada/cancelada, debe poder
+                        # entrar aunque sus fechas se superpongan (bug 2027-01:
+                        # Carla eliminada 16→23 ocultaba HMJSQZXJMS 17→21).
+                        if (codigo and prot_codigo and codigo != prot_codigo
+                                and prot_estado in ('eliminado', 'cancelado')):
+                            continue
                         print(f"🚫 Evento {start_str}->{end_str} superpone con protegida {prot_start.strftime('%Y-%m-%d')}->{prot_end.strftime('%Y-%m-%d')}")
                         return True
             except:
@@ -256,15 +266,13 @@ class DatabaseService:
             src = event.get("source", "airbnb")
             cid = event.get("calendario_id", "default")
             event_key = (src, cid, event["start"], event["end"])
+            codigo_ev = (event.get("codigo_reserva") or "").strip()
 
-            # NO sobrescribir reservas protegidas (readonly) del MISMO calendario.
-            if (cid, event["start"], event["end"]) in reservas_protegidas:
-                print(f"⚠️ Reserva protegida, omitiendo: {event_key}")
-                continue
-
-            # NO crear bloqueos que se superponen con reservas protegidas
-            # del MISMO calendario (otra propiedad puede solaparse libremente).
-            if superpone_con_protegida(event["start"], event["end"], cid):
+            # NO crear eventos que se superponen con reservas protegidas del
+            # MISMO calendario (otra propiedad puede solaparse libremente).
+            # Excepción: si la protegida está eliminada/cancelada y el iCal
+            # trae otro código, es una re-reserva nueva y debe entrar.
+            if superpone_con_protegida(event["start"], event["end"], cid, codigo_ev):
                 print(f"⚠️ Se superpone con reserva protegida, omitiendo: {event_key}")
                 continue
 
@@ -272,7 +280,6 @@ class DatabaseService:
             # existe como reserva manual (admin, con huésped y precio), se
             # omite aunque no tenga candado: el código es la identidad real
             # (bug Julián 7-oct: manual sin readonly + gemelo airbnb).
-            codigo_ev = (event.get("codigo_reserva") or "").strip()
             if codigo_ev:
                 try:
                     dup = self.reservas.find_one({
