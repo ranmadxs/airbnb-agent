@@ -174,6 +174,39 @@ class TestSyncMulticalendarioMismoDia:
         ops = captured.get("ops", [])
         assert ops == [], f"protegida mismo calendario debe seguir omitida, ops={filtros_de_ops(ops)}"
 
+    def test_reserva_nueva_con_codigo_distinto_solapa_protegida_eliminada(self):
+        """Una re-reserva de Airbnb no debe quedar oculta por una eliminada readonly.
+
+        Caso real 2027-01: Carla (HMZWYRMTSS, eliminada y readonly) ocupaba
+        16→23; Airbnb re-reservó 17→21 con otro código (HMJSQZXJMS). El sync
+        omitía la nueva por superposición, así que no aparecía en la página.
+        """
+        protegida_inicio = future(60)
+        protegida_fin = future(67)
+        nueva_inicio = future(61)
+        nueva_fin = future(65)
+
+        svc = make_svc()
+        protegidas = [{
+            "event_start": protegida_inicio,
+            "event_end": protegida_fin,
+            "calendario_id": "paraiso_los_quinquelles_1",
+            "codigo_reserva": "HMZWYRMTSS",
+            "estado": "eliminado",
+        }]
+        captured = setup_mocks(svc, protegidas)
+
+        eventos = [ical_event(
+            "paraiso_los_quinquelles_1", nueva_inicio, nueva_fin, "HMJSQZXJMS"
+        )]
+        svc.guardar_eventos(eventos, audit={"user_origin": "system", "user_agent": "system"})
+
+        ops = captured.get("ops", [])
+        assert "HMJSQZXJMS" in codigos_en_ops(ops), (
+            "la reserva nueva con código distinto no debe omitirse por solapar "
+            f"con una protegida eliminada; ops={filtros_de_ops(ops)}"
+        )
+
 
 def setup_mocks_codigo(svc, manual_doc):
     """Mockea Mongo para guardar_eventos con find_one por código.

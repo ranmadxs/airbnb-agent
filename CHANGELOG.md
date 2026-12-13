@@ -1,3 +1,8 @@
+## [3.11.5] - 2026-12-13
+### Fixed
+- Sync de calendarios: una reserva nueva de Airbnb con **código distinto** ya no se omite cuando se superpone con una reserva manual eliminada o cancelada. Antes una reserva eliminada con `readonly` bloqueaba las fechas y la nueva reserva nunca llegaba a MongoDB ni a la página (caso enero 2027: `HMJSQZXJMS` oculta por `HMZWYRMTSS`).
+- Calendario: se eliminó el sombreado gris oscuro y la leyenda **Bloqueado** de la grilla. Los bloqueos siguen disponibles en el panel de ocupación y sus filtros, pero la grilla vuelve a mostrar solo las reservas.
+
 ## [3.11.4] - 2026-12-12
 ### Fixed
 - Calendarios nuevos: se recargan desde MongoDB antes de cada request, evitando que una instancia con memoria vieja (por ejemplo, Vercel) no los incluya al descargar iCal.

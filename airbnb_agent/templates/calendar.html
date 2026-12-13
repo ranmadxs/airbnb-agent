@@ -221,10 +221,6 @@
                     <span>Reservado (color de la propiedad)</span>
                 </div>
                 <div class="legend-item">
-                    <span class="legend-color blocked"></span>
-                    <span>Bloqueado</span>
-                </div>
-                <div class="legend-item">
                     <span class="legend-color today"></span>
                     <span>Hoy</span>
                 </div>
@@ -2469,23 +2465,9 @@
                 });
             }
 
-            // PASO 1: Primero marcar TODOS los bloqueos (gris)
-            events.filter(e => !esReserva(e) && !esPagoArriendo(e)).forEach(event => {
-                const start = new Date(event.start + 'T00:00:00');
-                const end = new Date(event.end + 'T00:00:00');
-                const esCache = event.source === 'cache_airbnb';
-
-                let current = new Date(start);
-                while (current < end) {
-                    const dateStr = formatDate(current);
-                    const cell = document.querySelector(`[data-date="${dateStr}"]`);
-                    if (cell) {
-                        cell.classList.add('blocked');
-                        if (esCache) cell.classList.add('from-cache');
-                    }
-                    current.setDate(current.getDate() + 1);
-                }
-            });
+            // Los bloqueos de calendario ya no se pintan en la grilla: solo
+            // las reservas reales tienen representación visual. Los bloqueos
+            // siguen disponibles en el panel de ocupación y sus filtros.
 
             // PASO 2: Tiras por reserva (color + logo + nombre de su calendario).
             // Reemplazan las franjas azul/negra/roja (incluso cuando van solas).
