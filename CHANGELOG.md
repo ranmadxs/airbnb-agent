@@ -1,3 +1,23 @@
+## [3.12.0] - 2026-12-14
+### Added
+- **Alojamientos**: una propiedad puede agrupar varios calendarios/canales (por ejemplo **Santiago Magno** = Airbnb + Booking). Se agregan la colección `alojamientos`, `alojamiento_id` en calendarios/reservas/días y endpoints CRUD (`/api/alojamientos`).
+- **Booking iCal**: Booking es otro canal más; se configura en `AIRBNB_CALENDAR_URL` con `"source": "booking"` (o desde la app en MongoDB). Las reservas se guardan con `source="booking"`, `alojamiento_id` y `ical_uid`.
+- Los eventos `CLOSED - Not available` de Booking se interpretan como reserva con el flag por calendario `booking_closed_es_reserva`; viene desactivado por defecto y activado para Santiago Magno.
+- Filtros del calendario: un solo chip por alojamiento con sus logos oficiales de canal anidados (Airbnb/Booking). El chip activa/desactiva todos los canales de la propiedad.
+- Logos oficiales locales de Airbnb (Bélo) y Booking.com en `resources/` y `airbnb_agent/static/images/channels/`, usados en filtros, franjas y detalle de reservas.
+
+### Changed
+- **Edición en una sola ventana:** el alojamiento y sus calendarios/canales se editan en la misma ventana (sin ventana separada de calendario ni campo “Alojamiento” dependiente). El editor de calendario se limpia completo al abrir y no hereda logo/color del alojamiento.
+- **Filtro solo por alojamiento:** un chip por alojamiento que activa/desactiva todos sus calendarios. Cada evento/franja pertenece a un calendario (logo de canal propio), pero **todos los calendarios asumen el color del alojamiento** y el nombre del chip sale del alojamiento (documento propio o nombre estable desde su `alojamiento_id`), nunca del nombre del calendario: renombrar un calendario no cambia el filtro.
+- Ingresos, desglose mensual, desempeño y ranking agrupan por alojamiento; el detalle por calendario se conserva en la API.
+- Las reservas Airbnb y Booking que se solapan se muestran en carriles separados; no se fusionan ni bloquean entre sí.
+- Al completar manualmente una reserva importada de Booking se conserva `source="booking"` y su `alojamiento_id`.
+
+### Fixed
+- Logo de canal en franjas, lista y modal: para eventos manuales (`source="admin"`) el canal sale de **su calendario**, así un evento sobre un calendario Airbnb muestra el logo de Airbnb igual que Booking muestra el suyo.
+- Calendarios nuevos: un calendario agregado después de guardar filtros (por ejemplo Booking) queda activo aunque el usuario ya tuviera filtros persistidos; los calendarios desactivados a propósito siguen desactivados.
+- Migración `scripts/migrate_v312_alojamientos.py`: completa `alojamiento_id` en reservas/días históricos y crea documentos mínimos de alojamiento sin pisar nombres/colores existentes.
+
 ## [3.11.5] - 2026-12-13
 ### Fixed
 - Sync de calendarios: una reserva nueva de Airbnb con **código distinto** ya no se omite cuando se superpone con una reserva manual eliminada o cancelada. Antes una reserva eliminada con `readonly` bloqueaba las fechas y la nueva reserva nunca llegaba a MongoDB ni a la página (caso enero 2027: `HMJSQZXJMS` oculta por `HMZWYRMTSS`).

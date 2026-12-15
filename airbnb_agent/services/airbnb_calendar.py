@@ -46,6 +46,15 @@ def _slugify(name: str) -> str:
     return slug or 'unnamed'
 
 
+def _flag_booleano(valor) -> bool:
+    """Normaliza flags de configuración (bool, true/false, si/no, 1/0, on)."""
+    if isinstance(valor, bool):
+        return valor
+    if valor is None:
+        return False
+    return str(valor).strip().lower() in ('1', 'true', 'yes', 'si', 'sí', 'on')
+
+
 class CalendarService:
     """Servicio para interactuar con N calendarios iCal."""
 
@@ -65,22 +74,20 @@ class CalendarService:
 
     def _load_calendars(self) -> list:
         """
-        Parsea AIRBNB_CALENDAR_URL (URL simple o JSON) y retorna lista de calendarios.
-        Cada item: {calendario_id, source, url, nombre}.
+        Parsea AIRBNB_CALENDAR_URL (URL simple o JSON) y retorna la lista de
+        calendarios legacy. Los calendarios nuevos (Booking, otros canales)
+        se administran desde la app y se guardan en MongoDB; no se configuran
+        por variables de entorno.
         """
         calendars = []
-        for prefix in ('AIRBNB', 'BOOKING'):
-            env_key = f'{prefix}_CALENDAR_URL'
-            raw = os.getenv(env_key, '').strip()
-            if not raw:
-                continue
-
-            default_source = prefix.lower()  # airbnb / booking
-            items = self._parse_value(raw, default_source)
+        env_key = 'AIRBNB_CALENDAR_URL'
+        raw = os.getenv(env_key, '').strip()
+        if raw:
+            items = self._parse_value(raw, 'airbnb')
             for item in items:
-                nombre = item.get('nombre', '').strip() or 'default'
-                source = item.get('source', default_source).strip() or default_source
-                url = item.get('url', '').strip()
+                nombre = str(item.get('nombre') or '').strip() or 'default'
+                source = str(item.get('source') or 'airbnb').strip().lower() or 'airbnb'
+                url = str(item.get('url') or '').strip()
                 if not url:
                     print(f"⚠️ {env_key}: item sin url, omitido ({nombre!r})")
                     continue
@@ -96,9 +103,9 @@ class CalendarService:
                 # Si viene una sola:
                 #   thumbnail = imagen (reusa el base)
                 #   logo      = <basename>-logo<ext>
-                imagen = item.get('imagen', '').strip()
-                thumbnail = item.get('thumbnail', '').strip()
-                logo = item.get('logo', '').strip()
+                imagen = str(item.get('imagen') or '').strip()
+                thumbnail = str(item.get('thumbnail') or '').strip()
+                logo = str(item.get('logo') or '').strip()
                 if imagen and not (thumbnail or logo):
                     thumbnail = imagen
                     base, ext = os.path.splitext(imagen)
@@ -111,6 +118,7 @@ class CalendarService:
                     'imagen': imagen,
                     'thumbnail': thumbnail,
                     'logo': logo,
+                    'alojamiento_id': slug,
                 })
 
         return calendars
@@ -307,6 +315,8 @@ class CalendarService:
         end = component.get('dtend')
         summary = str(component.get('summary', 'Reservado'))
         description = str(component.get('description', ''))
+        raw_uid = component.get('uid', '')
+        ical_uid = str(raw_uid).strip() if raw_uid else ''
 
         reservation_url = None
         codigo_reserva = None
@@ -341,6 +351,19 @@ class CalendarService:
         if end_dt.tzinfo is not None:
             end_dt = end_dt.astimezone(tz_prop)
 
+        summary_lower = summary.casefold()
+        source = calendar_cfg['source']
+        if source == 'booking' and (
+            'closed' in summary_lower or 'not available' in summary_lower
+        ):
+            # Booking usa el mismo texto para reservas y bloqueos. El flag
+            # por calendario decide; para Santiago Magno está activo.
+            es_reserva = _flag_booleano(
+                calendar_cfg.get('booking_closed_es_reserva')
+            )
+        else:
+            es_reserva = bool(reservation_url) or 'reserved' in summary_lower
+
         return {
             'start': start_dt.strftime('%Y-%m-%d'),
             'end': end_dt.strftime('%Y-%m-%d'),
@@ -348,8 +371,11 @@ class CalendarService:
             'days': (end_dt - start_dt).days,
             'reservation_url': reservation_url,
             'codigo_reserva': codigo_reserva,
-            'source': calendar_cfg['source'],
+            'source': source,
             'calendario_id': calendar_cfg['calendario_id'],
+            'alojamiento_id': calendar_cfg.get('alojamiento_id') or calendar_cfg['calendario_id'],
+            'ical_uid': ical_uid or None,
+            'es_reserva': bool(es_reserva),
             'nombre': calendar_cfg['nombre'],
         }
 

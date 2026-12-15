@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from flask import Flask, render_template, jsonify, request, session, redirect, url_for
 from dotenv import load_dotenv
 
-from .services.airbnb_calendar import airbnb_service
+from .services.airbnb_calendar import airbnb_service, _slugify
 from .services.database import db_service
 
 load_dotenv()
@@ -235,7 +235,112 @@ def obtener_todos_calendarios() -> list:
         d.setdefault('dinamico', True)
         d['dinamico'] = True
     airbnb_service.calendars = base + dinamicos
+    for c in airbnb_service.calendars:
+        c['alojamiento_id'] = (c.get('alojamiento_id') or c.get('calendario_id') or '').strip()
+        c['booking_closed_es_reserva'] = bool(c.get('booking_closed_es_reserva'))
     return airbnb_service.calendars
+
+
+def _alojamiento_id_calendario(calendario: dict) -> str:
+    """ID del alojamiento al que pertenece un calendario (fallback: él mismo)."""
+    return (calendario.get('alojamiento_id') or calendario.get('calendario_id') or '').strip()
+
+
+def _color_valido(valor: str) -> str:
+    import re as _re
+    c = (valor or '').strip().lower()
+    return c if _re.fullmatch(r'#[0-9a-f]{6}', c) else ''
+
+
+def _nombre_desde_alojamiento_id(aid: str) -> str:
+    """Nombre ESTABLE de un alojamiento sin documento, desde su id.
+
+    Nunca usa el nombre actual de un calendario: renombrar un calendario no
+    debe cambiar el nombre del alojamiento ni su chip en el filtro (el filtro
+    es por alojamiento; los calendarios solo aportan los eventos).
+    """
+    limpio = (aid or '').strip()
+    if not limpio:
+        return ''
+    return ' '.join(p[:1].upper() + p[1:]
+                    for p in limpio.replace('_', ' ').split() if p)
+
+
+def obtener_todos_alojamientos() -> list:
+    """Agrupa los calendarios configurados por alojamiento_id.
+
+    Un alojamiento puede tener 1..N calendarios (canales). El nombre propio
+    del alojamiento sale de la colección `alojamientos`; si no existe el doc
+    (p. ej. calendarios de .env), se usa un nombre estable derivado del
+    alojamiento_id — jamás el nombre actual de un calendario.
+    """
+    calendarios = obtener_todos_calendarios()
+    try:
+        fn = getattr(db_service, 'listar_alojamientos', None)
+        docs = fn() if callable(fn) else []
+        if not isinstance(docs, list):
+            docs = []
+    except Exception:
+        docs = []
+
+    por_id: dict = {}
+    for doc in docs:
+        aid = (doc.get('alojamiento_id') or '').strip()
+        if not aid:
+            continue
+        por_id[aid] = {
+            'alojamiento_id': aid,
+            'nombre': (doc.get('nombre') or '').strip(),
+            'color': _color_valido(doc.get('color') or ''),
+            'calendarios': [],
+            'calendario_principal': '',
+        }
+
+    # Primero los calendarios cuyo id coincide con el alojamiento (principal).
+    for c in calendarios:
+        aid = _alojamiento_id_calendario(c)
+        if not aid:
+            continue
+        if c['calendario_id'] == aid:
+            slot = por_id.setdefault(aid, {
+                'alojamiento_id': aid, 'nombre': '', 'color': '',
+                'calendarios': [], 'calendario_principal': '',
+            })
+            if not slot['color']:
+                slot['color'] = _color_valido(c.get('color') or '')
+            if not slot['calendario_principal']:
+                slot['calendario_principal'] = c['calendario_id']
+
+    for c in calendarios:
+        aid = _alojamiento_id_calendario(c)
+        if not aid:
+            continue
+        slot = por_id.setdefault(aid, {
+            'alojamiento_id': aid, 'nombre': '', 'color': '',
+            'calendarios': [], 'calendario_principal': '',
+        })
+        if not slot['color']:
+            slot['color'] = _color_valido(c.get('color') or '')
+        if not slot['calendario_principal']:
+            slot['calendario_principal'] = c['calendario_id']
+        slot['calendarios'].append(c['calendario_id'])
+
+    for a in por_id.values():
+        if not a['nombre']:
+            a['nombre'] = _nombre_desde_alojamiento_id(a['alojamiento_id'])
+    salida = [a for a in por_id.values() if a['nombre'] and a['calendarios']]
+    salida.sort(key=lambda a: a['nombre'].lower())
+    return salida
+
+
+def _mapa_alojamiento_calendarios() -> dict:
+    """{alojamiento_id: [calendario_id, ...]} desde la configuración actual."""
+    mapa: dict = {}
+    for c in obtener_todos_calendarios():
+        aid = _alojamiento_id_calendario(c)
+        if aid:
+            mapa.setdefault(aid, []).append(c['calendario_id'])
+    return mapa
 
 
 @app.before_request
@@ -258,6 +363,30 @@ def _color_calendario(calendario: dict, indice: int) -> str:
     if _re.fullmatch(r'#[0-9a-f]{6}', c):
         return c
     return CAL_PALETTE[indice % len(CAL_PALETTE)]
+
+
+def _color_por_alojamiento(calendarios: list, alojamientos: list | None = None) -> dict:
+    """Color ÚNICO por alojamiento: todos sus calendarios lo asumen.
+
+    Prioridad: color del documento del alojamiento (si es válido), luego el
+    del calendario principal (calendario_id == alojamiento_id) y, por último,
+    el primer calendario del alojamiento (paleta por índice).
+    """
+    colores: dict = {}
+    for a in (alojamientos or []):
+        aid = (a.get('alojamiento_id') or '').strip()
+        c = _color_valido(a.get('color') or '')
+        if aid and c:
+            colores[aid] = c
+    for i, cal in enumerate(calendarios):
+        aid = _alojamiento_id_calendario(cal)
+        if aid and cal.get('calendario_id') == aid and aid not in colores:
+            colores[aid] = _color_calendario(cal, i)
+    for i, cal in enumerate(calendarios):
+        aid = _alojamiento_id_calendario(cal)
+        if aid and aid not in colores:
+            colores[aid] = _color_calendario(cal, i)
+    return colores
 
 
 def _calcular_ingresos_mes_reservas(
@@ -311,14 +440,15 @@ def _calcular_ingresos_mes_reservas(
 
 
 def _ids_proximas_por_calendario(events: list, today_str: str) -> set:
-    """IDs de la próxima estadía de CADA calendario (una por propiedad).
+    """IDs de la próxima estadía de CADA alojamiento (una por propiedad).
 
     El template marca PRÓXIMA ESTADÍA con este set. Con un solo flag global,
     dos check-in el mismo día en distintas propiedades mostraban solo uno
     (ej. santiago_magno sí, paraiso_los_quinquelles_1 no).
     Misma condición que is_upcoming del template: start > hoy, reservado,
     no eliminado/cancelado. Ordenados por start: la primera futura de cada
-    calendario_id (o '__legacy__') gana.
+    alojamiento_id (o calendario_id legacy / '__legacy__') gana, aunque el
+    alojamiento tenga canales Airbnb + Booking.
     """
     vistos = set()
     ids = set()
@@ -327,25 +457,23 @@ def _ids_proximas_por_calendario(events: list, today_str: str) -> set:
             continue
         if (ev.get('start', '') or '') <= today_str:
             continue
-        cid = ev.get('calendario_id') or '__legacy__'
-        if cid in vistos:
+        clave = (ev.get('alojamiento_id') or ev.get('calendario_id')
+                 or '__legacy__')
+        if clave in vistos:
             continue
-        vistos.add(cid)
+        vistos.add(clave)
         if ev.get('id'):
             ids.add(ev.get('id'))
     return ids
 
 
-def _calcular_ingresos_por_calendario(all_events: list, year: int, month: int) -> dict:
-    """Subtotales de ingresos por calendario_id (para widget de Ingresos).
-
-    Returns:
-        {calendario_id_o_'__legacy__': {'arriendo': int, 'tinaja': int, 'total': int}}
-    """
+def _calcular_ingresos_por_clave(all_events: list, year: int, month: int,
+                                 clave_fn) -> dict:
+    """Subtotales de ingresos agrupados por una clave (calendario/alojamiento)."""
     inicio_mes = date(year, month, 1)
     fin_mes = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
 
-    by_cal = {}
+    by_key = {}
     for ev in all_events:
         if ev.get('estado') != 'reservado':
             continue
@@ -365,14 +493,38 @@ def _calcular_ingresos_por_calendario(all_events: list, year: int, month: int) -
         except Exception:
             continue
 
-        # Llave: calendario_id si existe, si no '__legacy__'
-        cid = ev.get('calendario_id') or '__legacy__'
-        slot = by_cal.setdefault(cid, {'arriendo': 0, 'tinaja': 0, 'total': 0})
+        key = clave_fn(ev) or '__legacy__'
+        slot = by_key.setdefault(key, {'arriendo': 0, 'tinaja': 0, 'total': 0})
         slot['arriendo'] += precio
         slot['tinaja'] += extra
         slot['total'] += precio + extra
 
-    return by_cal
+    return by_key
+
+
+def _calcular_ingresos_por_calendario(all_events: list, year: int, month: int) -> dict:
+    """Subtotales de ingresos por calendario_id (detalle por canal).
+
+    Returns:
+        {calendario_id_o_'__legacy__': {'arriendo': int, 'tinaja': int, 'total': int}}
+    """
+    return _calcular_ingresos_por_clave(
+        all_events, year, month,
+        lambda ev: ev.get('calendario_id') or '__legacy__',
+    )
+
+
+def _calcular_ingresos_por_alojamiento(all_events: list, year: int, month: int) -> dict:
+    """Subtotales de ingresos agrupados por alojamiento (Airbnb + Booking juntos).
+
+    Returns:
+        {alojamiento_id_o_'__legacy__': {'arriendo': int, 'tinaja': int, 'total': int}}
+    """
+    return _calcular_ingresos_por_clave(
+        all_events, year, month,
+        lambda ev: (ev.get('alojamiento_id') or ev.get('calendario_id')
+                    or '__legacy__'),
+    )
 
 
 def get_audit_info() -> dict:
@@ -442,8 +594,10 @@ def get_month_calendar(year: int, month: int, include_events: bool = False,
             'tinaja': tinaja,
             'total': arriendo + tinaja,
         }
-        # v3.0.0: subtotales por calendario
+        # v3.0.0: subtotales por calendario (detalle por canal)
         result['ingresos_por_calendario'] = _calcular_ingresos_por_calendario(all_events, year, month)
+        # v3.12.0: subtotales por alojamiento (Airbnb + Booking juntos)
+        result['ingresos_por_alojamiento'] = _calcular_ingresos_por_alojamiento(all_events, year, month)
 
     return result
 
@@ -625,14 +779,40 @@ def home():
     # Mapa calendario_id -> {nombre, thumbnail, logo, color} para mostrar el logo
     # del arriendo en la lista de reservas y en el modal de edición/creación.
     # Color propio del calendario si trae uno válido, si no paleta por índice.
+    # Si un calendario hermano (ej. Booking) no tiene logo propio, hereda el
+    # logo/imagen del calendario principal del mismo alojamiento.
+    cals_home = obtener_todos_calendarios()
+    principal_por_aloj = {}
+    for _c in cals_home:
+        _aid = _alojamiento_id_calendario(_c)
+        if _c.get('calendario_id') == _aid:
+            principal_por_aloj[_aid] = _c
+    aloj_docs = obtener_todos_alojamientos()
+    aloj_nombres = {a['alojamiento_id']: a.get('nombre') or a['alojamiento_id']
+                    for a in aloj_docs}
+    # Todos los calendarios asumen el color de su alojamiento.
+    colores_aloj = _color_por_alojamiento(cals_home, aloj_docs)
     calendarios_imagenes = {}
-    for _i, _c in enumerate(obtener_todos_calendarios()):
+    for _i, _c in enumerate(cals_home):
+        _aid = _alojamiento_id_calendario(_c)
+        _prim = principal_por_aloj.get(_aid)
+        _thumb = _c.get('thumbnail') or ''
+        _logo = _c.get('logo') or ''
+        if not _thumb and _prim is not None:
+            _thumb = _prim.get('thumbnail') or ''
+        if not _logo and _prim is not None:
+            _logo = _prim.get('logo') or ''
         calendarios_imagenes[_c['calendario_id']] = {
             'nombre': _c['nombre'],
-            'thumbnail': _c.get('thumbnail') or '',
-            'logo': _c.get('logo') or '',
-            'logo_url': _logo_url_calendario(_c),
-            'color': _color_calendario(_c, _i),
+            'source': _c.get('source', ''),
+            'thumbnail': _thumb,
+            'logo': _logo,
+            'logo_url': _logo_url_calendario(_c) or (
+                _logo_url_calendario(_prim) if _prim is not None else ''),
+            'color': colores_aloj.get(_aid) or _color_calendario(_c, _i),
+            'alojamiento_id': _aid,
+            'alojamiento_nombre': aloj_nombres.get(_aid)
+            or _nombre_desde_alojamiento_id(_aid),
         }
 
     # PRÓXIMA ESTADÍA por calendario (una por propiedad): dos check-in el
@@ -794,6 +974,17 @@ def _validate_calendario_id(valor):
         return None
     valid = {c['calendario_id'] for c in obtener_todos_calendarios()}
     return s if s in valid else None
+
+
+def _alojamiento_id_para_calendario(calendario_id):
+    """Alojamiento al que pertenece un calendario válido, o None."""
+    cid = (calendario_id or '').strip()
+    if not cid:
+        return None
+    for c in obtener_todos_calendarios():
+        if c.get('calendario_id') == cid:
+            return _alojamiento_id_calendario(c) or None
+    return None
 
 
 def _validar_firma_webhook_mp(payment_id: str, x_signature: str, x_request_id: str, secret: str) -> bool:
@@ -1074,6 +1265,7 @@ def api_desempeno():
             'tinaja': ingreso_tinaja,
             # Desglose para el Resumen Anual: cada calendario suma al total.
             'arriendo_por_calendario': _calcular_ingresos_por_calendario(all_events, year, mes),
+            'arriendo_por_alojamiento': _calcular_ingresos_por_alojamiento(all_events, year, mes),
             'agua': gasto_agua,
             'internet': gasto_internet,
             'gasolina': gasto_gasolina,
@@ -1286,11 +1478,44 @@ def _gastos_anuales_por_calendario(year: int, calendario_ids: list) -> dict:
     return totales
 
 
-def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anuales_por_cal: dict | None = None) -> dict:
-    """Top10 anual por ingresos brutos (arriendo+tinaja). Tinaja siempre sumada.
+def _gastos_anuales_por_alojamiento(year: int, alojamiento_ids: list) -> dict:
+    """Gastos reales anuales agrupados por alojamiento_id.
 
-    gastos_anuales_por_cal: {calendario_id: gastos_reales_anio}. Si se entrega,
-    se usa gasto real por calendario; si no, prorrateo proporcional (legacy tests).
+    Suma los gastos reales de todos los calendarios del alojamiento (una sola
+    vez). Paraíso incluye docs legacy sin calendario_id. Para claves que no
+    corresponden a un alojamiento configurado (tests/legacy), se usan tal cual
+    como calendario_id.
+    """
+    mapa = _mapa_alojamiento_calendarios()
+    totales: dict = {}
+    for aid in (alojamiento_ids or []):
+        if aid == '__legacy__':
+            totales[aid] = 0
+            continue
+        cids = mapa.get(aid) or [aid]
+        total = 0
+        for cid in cids:
+            if cid == PARAISO_CALENDARIO_ID:
+                filtro = [cid, '__legacy__']
+            else:
+                filtro = [cid]
+            try:
+                agg = db_service.obtener_gastos_agregados_anio(year, calendario_ids=filtro)
+            except Exception:
+                agg = {}
+            for mes in range(1, 13):
+                g = (agg or {}).get(mes, {})
+                total += sum((g.get(k, 0) or 0) for k in ('agua', 'internet', 'gasolina', 'aseo', 'otros', 'electricidad'))
+        totales[aid] = total
+    return totales
+
+
+def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anuales_por_cal: dict | None = None) -> dict:
+    """Top15 anual por ingresos brutos (arriendo+tinaja) agrupado por alojamiento.
+
+    Un alojamiento suma todos sus canales (Airbnb + Booking).
+    gastos_anuales_por_cal: {alojamiento_id: gastos_reales_anio}. Si se entrega,
+    se usa gasto real por alojamiento; si no, prorrateo proporcional (legacy tests).
     """
     meses = []
     ing_por_cal: dict = {}
@@ -1303,7 +1528,7 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
         if ingresos > 0:
             meses.append({'mes': mes, 'nombre_mes': MESES_ES[mes], 'anio': year,
                           'ingresos': ingresos, 'gastos': gastos, 'neto': ingresos - gastos})
-        por_cal = _calcular_ingresos_por_calendario(all_events, year, mes)
+        por_cal = _calcular_ingresos_por_alojamiento(all_events, year, mes)
         for cid, v in por_cal.items():
             slot = ing_por_cal.setdefault(cid, {'ingresos': 0})
             slot['ingresos'] += (v.get('arriendo', 0) or 0) + (v.get('tinaja', 0) or 0)
@@ -1314,7 +1539,7 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
             ingresos = (arriendo or 0) + (tinaja or 0)
             g = (gastos_por_mes or {}).get(mes, {})
             gastos = sum((g.get(k, 0) or 0) for k in ('agua', 'internet', 'gasolina', 'aseo', 'otros', 'electricidad'))
-            por_cal = _calcular_ingresos_por_calendario(all_events, year, mes)
+            por_cal = _calcular_ingresos_por_alojamiento(all_events, year, mes)
             for cid, v in por_cal.items():
                 slot = ing_por_cal.setdefault(cid, {'ingresos': 0, 'gastos': 0})
                 if ingresos > 0:
@@ -1357,6 +1582,10 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
                                      'mes': MESES_ES[inicio_visible.month],
                                      'calendario_id': ev.get('calendario_id') or '__legacy__'})
     nombres_cal = {c['calendario_id']: c.get('nombre') or c['calendario_id'] for c in obtener_todos_calendarios()}
+    alojamientos = obtener_todos_alojamientos()
+    nombres_aloj = {a['alojamiento_id']: a.get('nombre') or a['alojamiento_id'] for a in alojamientos}
+    principal_aloj = {a['alojamiento_id']: (a.get('calendario_principal') or a['alojamiento_id'])
+                      for a in alojamientos}
     calendarios = []
     for cid, v in ing_por_cal.items():
         if v['ingresos'] <= 0:
@@ -1365,8 +1594,15 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
             g_real = gastos_anuales_por_cal[cid] or 0
         else:
             g_real = v.get('gastos', 0) or 0
-        calendarios.append({'calendario_id': cid, 'nombre': nombres_cal.get(cid, cid),
-                            'ingresos': v['ingresos'], 'gastos': g_real, 'neto': v['ingresos'] - g_real})
+        calendario_principal = principal_aloj.get(cid) or (cid if cid != '__legacy__' else '')
+        nombre = nombres_aloj.get(cid) or nombres_cal.get(calendario_principal) or cid
+        calendarios.append({
+            'calendario_id': calendario_principal or cid,
+            'alojamiento_id': None if cid == '__legacy__' else cid,
+            'nombre': nombre,
+            'ingresos': v['ingresos'], 'gastos': g_real,
+            'neto': v['ingresos'] - g_real,
+        })
     for _res in cli.values():
         _res['reservas'].sort(key=lambda r: (r['inicio'], r['fin']))
     clientes = [{'cliente': k, 'arriendo': v['arriendo'], 'extras': v['extras'], 'ingresos': v['arriendo'] + v['extras'],
@@ -1408,8 +1644,11 @@ def api_ranking():
     if pagos_anio:
         all_events = list(all_events) + pagos_anio
     gastos_por_mes = db_service.obtener_gastos_agregados_anio(year)
-    cals_del_anio = {ev.get('calendario_id') or '__legacy__' for ev in (all_events or [])}
-    gastos_reales = _gastos_anuales_por_calendario(year, sorted(cals_del_anio))
+    claves_del_anio = {
+        ev.get('alojamiento_id') or ev.get('calendario_id') or '__legacy__'
+        for ev in (all_events or [])
+    }
+    gastos_reales = _gastos_anuales_por_alojamiento(year, sorted(claves_del_anio))
     data = _ranking_anual(year, all_events, gastos_por_mes, gastos_reales)
     return jsonify({'year': year, **data})
 
@@ -1451,18 +1690,31 @@ def api_ranking_global():
             gastos = db_service.obtener_gastos_agregados_anio(y)
         except Exception:
             gastos = {}
-        cals_y = {ev.get('calendario_id') or '__legacy__' for ev in (all_events or [])
-                  if (ev.get('start') or '')[:4] == str(y)}
-        reales_y = _gastos_anuales_por_calendario(y, sorted(cals_y))
+        cals_y = {
+            ev.get('alojamiento_id') or ev.get('calendario_id') or '__legacy__'
+            for ev in (all_events or [])
+            if (ev.get('start') or '')[:4] == str(y)
+        }
+        reales_y = _gastos_anuales_por_alojamiento(y, sorted(cals_y))
         d = _ranking_anual(y, all_events, gastos or {}, reales_y)
         meses_all.extend(d.get('meses_top', []))
         for c in d.get('calendarios_top', []):
-            slot = est.setdefault(c['calendario_id'], {'nombre': c.get('nombre') or c['calendario_id'], 'ingresos': 0, 'gastos': 0})
+            clave = c.get('alojamiento_id') or c.get('calendario_id') or '__legacy__'
+            slot = est.setdefault(clave, {
+                'nombre': c.get('nombre') or clave,
+                'calendario_id': c.get('calendario_id') or '',
+                'alojamiento_id': c.get('alojamiento_id'),
+                'ingresos': 0, 'gastos': 0,
+            })
             slot['ingresos'] += c.get('ingresos', 0) or 0
             slot['gastos'] += c.get('gastos', 0) or 0
     meses_top = sorted(meses_all, key=lambda x: x.get('neto', 0), reverse=True)[:15]
-    establecimientos = [{'calendario_id': k, 'nombre': v['nombre'], 'ingresos': v['ingresos'],
-                         'gastos': v['gastos'], 'neto': v['ingresos'] - v['gastos']} for k, v in est.items()]
+    establecimientos = [{
+        'calendario_id': v.get('calendario_id') or k,
+        'alojamiento_id': v.get('alojamiento_id'),
+        'nombre': v['nombre'], 'ingresos': v['ingresos'],
+        'gastos': v['gastos'], 'neto': v['ingresos'] - v['gastos'],
+    } for k, v in est.items()]
     establecimientos_top = sorted(establecimientos, key=lambda x: x['neto'], reverse=True)[:15]
     return jsonify({'meses_top': meses_top, 'establecimientos_top': establecimientos_top})
 
@@ -1567,6 +1819,11 @@ def api_calendarios():
     todos = obtener_todos_calendarios()
     # Refrescar estado leyendo de los calendarios configurados
     per_cal_status = airbnb_service.get_status().get('per_calendar', {})
+    alojamientos = obtener_todos_alojamientos()
+    aloj_nombres = {a.get('alojamiento_id'): (a.get('nombre') or a.get('alojamiento_id'))
+                    for a in alojamientos}
+    # Todos los calendarios asumen el color de su alojamiento.
+    colores_aloj = _color_por_alojamiento(todos, alojamientos)
     configured = [
         {
             "calendario_id": c['calendario_id'],
@@ -1579,8 +1836,13 @@ def api_calendarios():
             "thumbnail": c.get('thumbnail') or CALENDARIO_DEFAULT_IMAGEN,
             "logo": c.get('logo') or c.get('thumbnail') or CALENDARIO_DEFAULT_IMAGEN,
             "logo_url": _logo_url_calendario(c),
-            "color": _color_calendario(c, i),
+            "logo_propio": bool(c.get('logo') or c.get('thumbnail') or c.get('tiene_logo')),
+            "color": colores_aloj.get(_alojamiento_id_calendario(c)) or _color_calendario(c, i),
             "dinamico": bool(c.get('dinamico')),
+            "alojamiento_id": _alojamiento_id_calendario(c),
+            "alojamiento_nombre": aloj_nombres.get(_alojamiento_id_calendario(c))
+            or _nombre_desde_alojamiento_id(_alojamiento_id_calendario(c)),
+            "booking_closed_es_reserva": bool(c.get('booking_closed_es_reserva')),
         }
         for i, c in enumerate(todos)
     ]
@@ -1593,6 +1855,7 @@ def api_calendarios():
         }) > 0
     return jsonify({
         "configured": configured,
+        "alojamientos": alojamientos,
         "has_legacy": has_legacy,
     })
 
@@ -1629,6 +1892,13 @@ def _logo_url_calendario(calendario: dict) -> str:
     return f"/api/calendarios/{calendario['calendario_id']}/logo"
 
 
+def _flag_form(valor) -> bool:
+    """Normaliza checkboxes/JSON a bool."""
+    if isinstance(valor, bool):
+        return valor
+    return str(valor or '').strip().lower() in ('1', 'true', 'yes', 'si', 'sí', 'on')
+
+
 def _leer_campos_calendario():
     """Lee y valida nombre/source/url/color (+archivo opcional) del request.
 
@@ -1641,6 +1911,11 @@ def _leer_campos_calendario():
         url = (form.get('url') or '').strip()
         color = (form.get('color') or '').strip()
         archivo = request.files.get('imagen')
+        tiene_alojamiento = 'alojamiento_id' in form
+        alojamiento_id = (form.get('alojamiento_id') or '').strip()
+        alojamiento_nombre = (form.get('alojamiento_nombre') or '').strip()
+        tiene_flag = 'booking_closed_es_reserva' in form
+        flag_booking = _flag_form(form.get('booking_closed_es_reserva'))
     else:
         data = request.get_json(silent=True) or {}
         nombre = (data.get('nombre') or '').strip()
@@ -1648,6 +1923,11 @@ def _leer_campos_calendario():
         url = (data.get('url') or '').strip()
         color = (data.get('color') or '').strip()
         archivo = None
+        tiene_alojamiento = 'alojamiento_id' in data
+        alojamiento_id = (data.get('alojamiento_id') or '').strip()
+        alojamiento_nombre = (data.get('alojamiento_nombre') or '').strip()
+        tiene_flag = 'booking_closed_es_reserva' in data
+        flag_booking = _flag_form(data.get('booking_closed_es_reserva'))
 
     if not nombre:
         return None, None, ({"success": False, "error": "Nombre requerido"}, 400)
@@ -1659,7 +1939,14 @@ def _leer_campos_calendario():
         import re as _re
         if not _re.fullmatch(r'#[0-9a-fA-F]{6}', color):
             return None, None, ({"success": False, "error": "Color inválido (usa formato #rrggbb)"}, 400)
-    return {"nombre": nombre, "source": source, "url": url, "color": color}, archivo, None
+    campos = {"nombre": nombre, "source": source, "url": url, "color": color}
+    if tiene_alojamiento:
+        campos["alojamiento_id"] = _slugify(alojamiento_id) if alojamiento_id else ''
+        if alojamiento_nombre:
+            campos["alojamiento_nombre"] = alojamiento_nombre[:80]
+    if tiene_flag:
+        campos["booking_closed_es_reserva"] = flag_booking
+    return campos, archivo, None
 
 
 def _sincronizar_calendario_dinamico(calendario_id: str) -> dict:
@@ -1815,6 +2102,91 @@ def api_calendarios_eliminar(calendario_id):
     return jsonify({"success": True, "calendario_id": slug})
 
 
+@app.route('/api/alojamientos', methods=['GET'])
+def api_alojamientos():
+    """API: Alojamientos con sus calendarios/canales agrupados."""
+    return jsonify({"alojamientos": obtener_todos_alojamientos()})
+
+
+def _leer_campos_alojamiento():
+    data = request.get_json(silent=True)
+    if data is None and request.form:
+        data = request.form.to_dict()
+    data = data or {}
+    nombre = (data.get('nombre') or '').strip()
+    color = (data.get('color') or '').strip()
+    if not nombre:
+        return None, ({"success": False, "error": "Nombre requerido"}, 400)
+    if color:
+        color = _color_valido(color)
+        if not color:
+            return None, ({"success": False,
+                           "error": "Color inválido (usa formato #rrggbb)"}, 400)
+    return {"nombre": nombre, "color": color}, None
+
+
+@app.route('/api/alojamientos', methods=['POST'])
+@login_required
+def api_alojamientos_crear():
+    """API: Crea un alojamiento (agrupa calendarios)."""
+    campos, error = _leer_campos_alojamiento()
+    if error:
+        body, status = error
+        return jsonify(body), status
+    resultado = db_service.guardar_alojamiento(campos)
+    if not resultado.get('success'):
+        return jsonify(resultado), 400
+    return jsonify({"success": True, **resultado,
+                    "alojamiento": {
+                        "alojamiento_id": resultado.get('alojamiento_id'),
+                        "nombre": resultado.get('nombre'),
+                        "color": resultado.get('color', ''),
+                        "calendarios": [],
+                    }})
+
+
+@app.route('/api/alojamientos/<alojamiento_id>', methods=['PUT'])
+@login_required
+def api_alojamientos_editar(alojamiento_id):
+    """API: Edita nombre/color de un alojamiento."""
+    aid = (alojamiento_id or '').strip()
+    if not aid:
+        return jsonify({"success": False, "error": "Alojamiento inválido"}), 400
+    campos, error = _leer_campos_alojamiento()
+    if error:
+        body, status = error
+        return jsonify(body), status
+    resultado = db_service.guardar_alojamiento(campos, alojamiento_id=aid)
+    if not resultado.get('success'):
+        return jsonify(resultado), 400
+    return jsonify({"success": True, **resultado})
+
+
+@app.route('/api/alojamientos/<alojamiento_id>', methods=['DELETE'])
+@login_required
+def api_alojamientos_eliminar(alojamiento_id):
+    """API: Elimina un alojamiento sin calendarios (con calendarios se rechaza)."""
+    aid = (alojamiento_id or '').strip()
+    if not aid:
+        return jsonify({"success": False, "error": "Alojamiento inválido"}), 400
+    try:
+        n = db_service.contar_calendarios_alojamiento(aid)
+    except Exception:
+        n = 0
+    # También cuentan los calendarios configurados en .env (no están en la
+    # colección `calendarios`), por ejemplo un alojamiento Airbnb + Booking.
+    mapa = _mapa_alojamiento_calendarios()
+    if aid in mapa:
+        n += len(mapa.get(aid) or [])
+    if n:
+        return jsonify({"success": False,
+                        "error": "El alojamiento tiene calendarios asociados"}), 400
+    ok = db_service.eliminar_alojamiento(aid)
+    if not ok:
+        return jsonify({"success": False, "error": "Alojamiento no encontrado"}), 404
+    return jsonify({"success": True, "alojamiento_id": aid})
+
+
 @app.route('/api/dias')
 def api_dias():
     """API: Días desde MongoDB."""
@@ -1917,7 +2289,10 @@ def _reserva_to_json(reserva) -> dict:
         "extra_pago_confirmado": reserva.get('extra_pago_confirmado', False),
         "comuna": reserva.get('comuna', ''),
         "pais": reserva.get('pais', ''),
-        "calendario_id": reserva.get('calendario_id', '')
+        "calendario_id": reserva.get('calendario_id', ''),
+        "alojamiento_id": (reserva.get('alojamiento_id')
+                           or reserva.get('calendario_id') or ''),
+        "ical_uid": reserva.get('ical_uid', ''),
     }
 
 
@@ -1980,6 +2355,27 @@ def api_guardar_reserva():
         extra_valor = data.get('extra_valor', 0)
         extra_pago_confirmado = data.get('extra_pago_confirmado', False)
 
+    calendario_id = _validate_calendario_id(data.get('calendario_id'))
+    alojamiento_id = _alojamiento_id_para_calendario(calendario_id)
+    # Al completar manualmente una reserva importada de un canal, conservar
+    # su source para que siga mostrando el logo del canal (Airbnb/Booking).
+    source_manual = 'admin'
+    reserva_id = data.get('id', '')
+    existente = None
+    if reserva_id:
+        try:
+            existente = db_service.obtener_reserva_por_id(reserva_id)
+        except Exception:
+            existente = None
+        if isinstance(existente, dict):
+            # Conservar el canal original al completar una reserva importada.
+            source_previo = existente.get('source') or ''
+            if isinstance(source_previo, str) and source_previo.strip() and source_previo.strip() != 'admin':
+                source_manual = source_previo.strip()
+            if not alojamiento_id:
+                alojamiento_id = existente.get('alojamiento_id') or (
+                    _alojamiento_id_para_calendario(existente.get('calendario_id')))
+
     datos = {
         'event_start': data.get('event_start'),
         'event_end': data.get('event_end'),
@@ -1988,7 +2384,7 @@ def api_guardar_reserva():
         'codigo_reserva': (data.get('codigo_reserva') or '').strip() or None,
         'reservation_url': (data.get('reservation_url') or '').strip() or None,
         'readonly': data.get('readonly', False),
-        'source': 'admin',
+        'source': source_manual,
         'hora_checkin': data.get('hora_checkin', ''),
         'hora_checkout': data.get('hora_checkout', ''),
         'nombre_huesped': data.get('nombre_huesped', ''),
@@ -2004,13 +2400,13 @@ def api_guardar_reserva():
         'pais': data.get('pais', ''),
         # calendario_id: opcional. Si viene vacío, queda None (legacy).
         # Solo se acepta si está en airbnb_service.calendars (validación server-side).
-        'calendario_id': _validate_calendario_id(data.get('calendario_id')),
+        'calendario_id': calendario_id,
+        'alojamiento_id': alojamiento_id,
     }
     
     if datos['event_start'] >= datos['event_end']:
         return jsonify({"success": False, "error": "Check-out debe ser posterior a check-in"})
     
-    reserva_id = data.get('id', '')
     resultado = db_service.guardar_reserva_manual(reserva_id, datos, get_audit_info())
     return jsonify(resultado)
 
@@ -2101,6 +2497,15 @@ def admin_reserva():
                 'comuna': _get('comuna', ''),
                 'pais': _get('pais', ''),
             }
+            cal_id = _validate_calendario_id(
+                request.form.get('calendario_id')
+                or (existente.get('calendario_id') if existente else '')
+            )
+            datos['calendario_id'] = cal_id
+            datos['alojamiento_id'] = (
+                _alojamiento_id_para_calendario(cal_id)
+                or (existente.get('alojamiento_id') if existente else None)
+            )
             # reservation_url: si el form envía vacío, mantener existente al editar
             if existente and (not request.form.get('reservation_url') or request.form.get('reservation_url', '').strip() == ''):
                 datos['reservation_url'] = existente.get('reservation_url')

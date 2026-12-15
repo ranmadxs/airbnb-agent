@@ -29,7 +29,6 @@ pipeline {
         AUTH_PASSWORD           = 'admin'
         MONGODB_URI             = ''
         AIRBNB_CALENDAR_URL     = ''
-        BOOKING_CALENDAR_URL    = ''
         MERCADOPAGO_ACCESS_TOKEN = ''
         MERCADOPAGO_WEBHOOK_SECRET = ''
         // Umbral mínimo de coverage (porcentaje). Si baja, falla el build.

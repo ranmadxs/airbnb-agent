@@ -111,25 +111,24 @@ class TestLoadCalendars:
 
     def test_sin_env_devuelve_lista_vacia(self, service, monkeypatch):
         monkeypatch.delenv("AIRBNB_CALENDAR_URL", raising=False)
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
         assert service._load_calendars() == []
 
     def test_nombres_duplicados_agregan_sufijo(self, service, monkeypatch):
         monkeypatch.setenv("AIRBNB_CALENDAR_URL",
                            '[{"nombre":"Cabaña","url":"https://a.ics"},'
                            '{"nombre":"Cabaña","url":"https://b.ics"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
         cals = service._load_calendars()
         assert len(cals) == 2
         ids = [c["calendario_id"] for c in cals]
         assert ids[0] == "cabana"
         assert ids[1] == "cabana_2"
 
-    def test_mezcla_airbnb_y_booking(self, service, monkeypatch):
+    def test_mezcla_airbnb_y_booking_en_un_solo_env(self, service, monkeypatch):
+        # Los canales (incluido Booking) se definen ahora en AIRBNB_CALENDAR_URL
+        # con su campo "source"; Booking ya no tiene variable de entorno propia.
         monkeypatch.setenv("AIRBNB_CALENDAR_URL",
-                           '[{"nombre":"X","url":"https://a.ics"}]')
-        monkeypatch.setenv("BOOKING_CALENDAR_URL",
-                           '[{"nombre":"Y","url":"https://b.ics"}]')
+                           '[{"nombre":"X","source":"airbnb","url":"https://a.ics"},'
+                           '{"nombre":"Y","source":"booking","url":"https://b.ics"}]')
         cals = service._load_calendars()
         assert len(cals) == 2
         sources = {c["source"] for c in cals}
@@ -139,7 +138,7 @@ class TestLoadCalendars:
         monkeypatch.setenv("AIRBNB_CALENDAR_URL",
                            '[{"nombre":"SinUrl"},'
                            '{"nombre":"ConUrl","url":"https://a.ics"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
+
         cals = service._load_calendars()
         assert len(cals) == 1
         assert cals[0]["nombre"] == "ConUrl"
@@ -154,7 +153,7 @@ class TestLoadCalendars:
                            '"source":"airbnb",'
                            '"url":"https://a.ics",'
                            '"imagen":"images/los-quinquelles.png"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
+
         cals = service._load_calendars()
         assert len(cals) == 1
         c = cals[0]
@@ -170,7 +169,7 @@ class TestLoadCalendars:
                            '[{"nombre":"Casa",'
                            '"url":"https://a.ics",'
                            '"imagen":"images/casa"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
+
         cals = service._load_calendars()
         c = cals[0]
         assert c["imagen"] == "images/casa"
@@ -185,7 +184,7 @@ class TestLoadCalendars:
                            '"imagen":"images/a.png",'
                            '"thumbnail":"static/a-mini.png",'
                            '"logo":"static/a-circle.svg"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
+
         cals = service._load_calendars()
         c = cals[0]
         assert c["thumbnail"] == "static/a-mini.png"
@@ -197,7 +196,7 @@ class TestLoadCalendars:
         monkeypatch.setenv("AIRBNB_CALENDAR_URL",
                            '[{"nombre":"Legacy",'
                            '"url":"https://a.ics"}]')
-        monkeypatch.delenv("BOOKING_CALENDAR_URL", raising=False)
+
         cals = service._load_calendars()
         c = cals[0]
         assert c["imagen"] == ""

@@ -11,7 +11,8 @@ tests/
 ├── conftest.py              # Fixtures globales (app_module, flask_client, logged_in_flask_client)
 ├── test_app_helpers.py      # Tests de helpers puros de app.py: ingresos, filtro ?cal=, webhook MP
 ├── test_airbnb_calendar.py  # Tests de CalendarService: _slugify, _parse_value, _load_calendars, get_stats
-└── test_database.py         # Tests de DatabaseService: query Mongo con calendario_ids + legacy
+├── test_database.py         # Tests de DatabaseService: query Mongo con calendario_ids + legacy
+└── test_v312_alojamientos_booking.py # Alojamientos, Booking, solapes y logos oficiales
 ```
 
 ## Cómo correr

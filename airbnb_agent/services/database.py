@@ -24,6 +24,8 @@ class DatabaseService:
         self.db_bci = None
         self.reservas = None
         self.dias = None
+        self.calendarios = None
+        self.alojamientos = None
         self.connected = False
         self.ultima_sync = None
         self.sync_interval = 300  # 5 minutos
@@ -68,6 +70,22 @@ class DatabaseService:
                 self.calendarios = self.db["calendarios"]
                 try:
                     self.calendarios.create_index("calendario_id", unique=True)
+                except Exception:
+                    pass
+                try:
+                    self.calendarios.create_index("alojamiento_id")
+                except Exception:
+                    pass
+
+                # Alojamientos: agrupan uno o más calendarios/canales
+                # (ej. Santiago Magno = Airbnb + Booking).
+                self.alojamientos = self.db["alojamientos"]
+                try:
+                    self.alojamientos.create_index("alojamiento_id", unique=True)
+                except Exception:
+                    pass
+                try:
+                    self.reservas.create_index("alojamiento_id")
                 except Exception:
                     pass
                 
@@ -295,8 +313,18 @@ class DatabaseService:
 
             if event_key not in eventos_unicos:
                 summary_ical = event.get("summary", "")
-                es_reserva = event.get("reservation_url") or "reserved" in summary_ical.lower()
+                # El parser iCal decide con el flag del calendario si un
+                # CLOSED de Booking es reserva o bloqueo. Si no viene el dato
+                # (compatibilidad), se mantiene la heurística histórica.
+                if "es_reserva" in event:
+                    es_reserva = bool(event.get("es_reserva"))
+                else:
+                    es_reserva = bool(event.get("reservation_url")) or "reserved" in summary_ical.lower()
                 estado = "reservado" if es_reserva else "bloqueado"
+                alojamiento_id = (event.get("alojamiento_id")
+                                  or event.get("calendario_id")
+                                  or None)
+                ical_uid = event.get("ical_uid") or None
 
                 # Descripción basada en source + estado
                 source_label = src.capitalize()  # Airbnb, Booking, ...
@@ -321,6 +349,8 @@ class DatabaseService:
                         {"$set": {
                             "source": src,
                             "calendario_id": cid,
+                            "alojamiento_id": alojamiento_id,
+                            "ical_uid": ical_uid or existente.get("ical_uid"),
                             "reservation_url": event.get("reservation_url") or existente.get("reservation_url"),
                             "codigo_reserva": codigo,
                             "days": event.get("days"),
@@ -337,6 +367,8 @@ class DatabaseService:
                             "estado": estado,
                             "source": src,
                             "calendario_id": cid,
+                            "alojamiento_id": alojamiento_id,
+                            "ical_uid": ical_uid,
                             "summary": summary,
                             "reservation_url": event.get("reservation_url"),
                             "codigo_reserva": event.get("codigo_reserva"),
@@ -410,6 +442,7 @@ class DatabaseService:
                             "estado": estado,
                             "source": src,
                             "calendario_id": cid,
+                            "alojamiento_id": event.get("alojamiento_id") or cid,
                             "event_start": event["start"],
                             "event_end": event["end"],
                             "updated_at": datetime.utcnow(),
@@ -555,6 +588,8 @@ class DatabaseService:
                     "codigo_reserva": doc.get("codigo_reserva"),
                     "source": doc.get("source", "airbnb"),
                     "calendario_id": doc.get("calendario_id"),
+                    "alojamiento_id": doc.get("alojamiento_id") or doc.get("calendario_id"),
+                    "ical_uid": doc.get("ical_uid", ""),
                     "estado": doc.get("estado", "bloqueado"),
                     "readonly": doc.get("readonly", False),
                     "checkout": doc.get("checkout"),
@@ -712,16 +747,25 @@ class DatabaseService:
             # calendario): con calendario ya seteado se preserva el original.
             if not reserva_id and 'calendario_id' in datos:
                 doc["calendario_id"] = datos.get('calendario_id') or None
+            # alojamiento_id: mismo criterio; permite completar docs legacy.
+            if not reserva_id and 'alojamiento_id' in datos:
+                doc["alojamiento_id"] = datos.get('alojamiento_id') or None
+            if not reserva_id and datos.get('ical_uid'):
+                doc["ical_uid"] = datos.get('ical_uid')
 
             if reserva_id:
                 # Primera asignación: si no tenía calendario y viene uno válido.
                 if 'calendario_id' in datos and datos.get('calendario_id'):
                     try:
                         existente = self.reservas.find_one(
-                            {"_id": ObjectId(reserva_id)}, {"calendario_id": 1}
+                            {"_id": ObjectId(reserva_id)},
+                            {"calendario_id": 1, "alojamiento_id": 1}
                         )
                         if existente is not None and not existente.get("calendario_id"):
                             doc["calendario_id"] = datos.get('calendario_id')
+                        if (existente is not None and not existente.get("alojamiento_id")
+                                and datos.get('alojamiento_id')):
+                            doc["alojamiento_id"] = datos.get('alojamiento_id')
                     except Exception:
                         pass
                 # Actualizar existente
@@ -957,16 +1001,27 @@ class DatabaseService:
                 fecha_str = current.strftime("%Y-%m-%d")
                 partes = fecha_str.split("-")
                 
+                cambios_dia = {
+                    "anio": int(partes[0]),
+                    "mes": int(partes[1]),
+                    "dia": int(partes[2]),
+                    "fecha": fecha_str,
+                    "estado": datos['estado'],
+                    "source": datos.get('source', 'admin'),
+                    "readonly": datos.get('readonly', False),
+                }
+                # No borrar la asignación de canal/alojamiento de un día ya
+                # vinculado si el formulario no envía esos campos.
+                if datos.get('calendario_id'):
+                    cambios_dia["calendario_id"] = datos['calendario_id']
+                if datos.get('alojamiento_id'):
+                    cambios_dia["alojamiento_id"] = datos['alojamiento_id']
+                if datos.get('ical_uid'):
+                    cambios_dia["ical_uid"] = datos['ical_uid']
                 ops.append(UpdateOne(
                     {"fecha": fecha_str},
                     {"$set": {
-                        "anio": int(partes[0]),
-                        "mes": int(partes[1]),
-                        "dia": int(partes[2]),
-                        "fecha": fecha_str,
-                        "estado": datos['estado'],
-                        "source": datos.get('source', 'admin'),
-                        "readonly": datos.get('readonly', False),
+                        **cambios_dia,
                         "event_start": datos['event_start'],
                         "event_end": datos['event_end'],
                         "updated_at": datetime.utcnow(),
@@ -1966,6 +2021,141 @@ class DatabaseService:
             return c
         return ''
 
+    @staticmethod
+    def _alojamiento_id(valor: str) -> str:
+        """Normaliza un alojamiento_id; si viene vacío, devuelve ''."""
+        return _slugify((valor or '').strip()) if (valor or '').strip() else ''
+
+    def _asegurar_alojamiento(self, alojamiento_id: str, datos: dict = None) -> None:
+        """Crea el documento mínimo del alojamiento si aún no existe.
+
+        El nombre del alojamiento es propio y estable: viene del editor
+        (`alojamiento_nombre`) o, si no viene, del alojamiento_id. Nunca se
+        usa el nombre del calendario: renombrarlo no debe cambiar el filtro.
+        """
+        coll = getattr(self, "alojamientos", None)
+        if coll is None or not alojamiento_id:
+            return
+        try:
+            if coll.find_one({"alojamiento_id": alojamiento_id}):
+                return
+            nombre_aloj = ((datos or {}).get("alojamiento_nombre") or "").strip()
+            if not isinstance(nombre_aloj, str):
+                nombre_aloj = ""
+            if not nombre_aloj:
+                nombre_aloj = " ".join(
+                    p[:1].upper() + p[1:]
+                    for p in alojamiento_id.replace("_", " ").split() if p
+                )
+            ahora = datetime.now().isoformat()
+            coll.insert_one({
+                "alojamiento_id": alojamiento_id,
+                "nombre": nombre_aloj,
+                "color": self._validar_color_calendario((datos or {}).get("color", "")),
+                "created_at": ahora,
+                "updated_at": ahora,
+            })
+        except Exception:
+            pass
+
+    @staticmethod
+    def _flag_booleano(valor) -> bool:
+        """Acepta bool, 1/0, on/off, true/false, si/no desde JSON o form."""
+        if isinstance(valor, bool):
+            return valor
+        if valor is None:
+            return False
+        return str(valor).strip().lower() in ('1', 'true', 'yes', 'si', 'sí', 'on')
+
+    def listar_alojamientos(self) -> list:
+        """Retorna los alojamientos creados en MongoDB."""
+        if not self.connect():
+            return []
+        try:
+            coll = getattr(self, "alojamientos", None)
+            if coll is None:
+                coll = self.db["alojamientos"]
+                self.alojamientos = coll
+            out = []
+            for doc in coll.find({}).sort("nombre", 1):
+                out.append({
+                    "alojamiento_id": doc.get("alojamiento_id", ""),
+                    "nombre": doc.get("nombre", ""),
+                    "color": doc.get("color", ""),
+                })
+            return out
+        except Exception as e:
+            print(f"❌ Error listando alojamientos: {e}")
+            return []
+
+    def guardar_alojamiento(self, datos: dict, alojamiento_id: str = None) -> dict:
+        """Crea o actualiza un alojamiento (agrupa calendarios/canales)."""
+        nombre = ((datos or {}).get("nombre") or "").strip()
+        if not nombre:
+            return {"success": False, "error": "Nombre requerido"}
+        color = self._validar_color_calendario((datos or {}).get("color", ""))
+        if not self.connect():
+            return {"success": False, "error": "Sin conexión a DB"}
+        try:
+            coll = getattr(self, "alojamientos", None)
+            if coll is None:
+                coll = self.db["alojamientos"]
+                self.alojamientos = coll
+            aid = self._alojamiento_id(alojamiento_id)
+            if not aid:
+                base = _slugify(nombre)
+                aid = base
+                suffix = 2
+                while coll.find_one({"alojamiento_id": aid}):
+                    aid = f"{base}_{suffix}"
+                    suffix += 1
+            from datetime import datetime as _dt
+            campos = {
+                "alojamiento_id": aid,
+                "nombre": nombre,
+                "color": color,
+                "updated_at": _dt.now().isoformat(),
+            }
+            coll.update_one(
+                {"alojamiento_id": aid},
+                {"$set": campos, "$setOnInsert": {"created_at": _dt.now().isoformat()}},
+                upsert=True,
+            )
+            return {"success": True, "alojamiento_id": aid,
+                    "nombre": nombre, "color": color}
+        except Exception as e:
+            print(f"❌ Error guardando alojamiento: {e}")
+            return {"success": False, "error": str(e)}
+
+    def contar_calendarios_alojamiento(self, alojamiento_id: str) -> int:
+        """Cuenta calendarios asociados; se usa antes de borrar un alojamiento."""
+        if not self.connect():
+            return 0
+        try:
+            coll = getattr(self, "calendarios", None)
+            if coll is None:
+                coll = self.db["calendarios"]
+                self.calendarios = coll
+            return int(coll.count_documents({"alojamiento_id": (alojamiento_id or "").strip()}))
+        except Exception as e:
+            print(f"❌ Error contando calendarios del alojamiento: {e}")
+            return 0
+
+    def eliminar_alojamiento(self, alojamiento_id: str) -> bool:
+        """Elimina un alojamiento vacío (sin calendarios)."""
+        if not self.connect():
+            return False
+        try:
+            coll = getattr(self, "alojamientos", None)
+            if coll is None:
+                coll = self.db["alojamientos"]
+                self.alojamientos = coll
+            res = coll.delete_one({"alojamiento_id": (alojamiento_id or "").strip()})
+            return bool(res.deleted_count)
+        except Exception as e:
+            print(f"❌ Error eliminando alojamiento: {e}")
+            return False
+
     def listar_calendarios(self) -> list:
         """Retorna calendarios creados por admin desde MongoDB."""
         if not self.connect():
@@ -1977,9 +2167,10 @@ class DatabaseService:
                 self.calendarios = coll
             out = []
             for doc in coll.find({}).sort("nombre", 1):
+                cid = doc.get("calendario_id", "")
                 out.append({
                     "id": str(doc.get("_id")),
-                    "calendario_id": doc.get("calendario_id", ""),
+                    "calendario_id": cid,
                     "nombre": doc.get("nombre", ""),
                     "source": doc.get("source", "airbnb"),
                     "url": doc.get("url", ""),
@@ -1988,6 +2179,8 @@ class DatabaseService:
                     "thumbnail": doc.get("thumbnail", ""),
                     "logo": doc.get("logo", ""),
                     "tiene_logo": bool(doc.get("logo_bin")),
+                    "alojamiento_id": doc.get("alojamiento_id") or cid,
+                    "booking_closed_es_reserva": bool(doc.get("booking_closed_es_reserva")),
                     "dinamico": True,
                 })
             return out
@@ -2028,6 +2221,12 @@ class DatabaseService:
                 coll = self.db["calendarios"]
                 self.calendarios = coll
             slug = (calendario_id or "").strip()
+            previo = None
+            if slug:
+                try:
+                    previo = coll.find_one({"calendario_id": slug}) or None
+                except Exception:
+                    previo = None
             if not slug:
                 base = _slugify(nombre)
                 slug = base
@@ -2035,11 +2234,25 @@ class DatabaseService:
                 while coll.find_one({"calendario_id": slug}):
                     slug = f"{base}_{suffix}"
                     suffix += 1
+            alojamiento_id = (
+                self._alojamiento_id((datos or {}).get("alojamiento_id"))
+                or (previo or {}).get("alojamiento_id")
+                or slug
+            )
+            # El alojamiento padre siempre tiene documento con nombre propio.
+            self._asegurar_alojamiento(alojamiento_id, datos)
+            if "booking_closed_es_reserva" in (datos or {}):
+                flag_booking = self._flag_booleano(datos.get("booking_closed_es_reserva"))
+            else:
+                flag_booking = bool((previo or {}).get("booking_closed_es_reserva"))
             from datetime import datetime as _dt
             campos = {"calendario_id": slug, "nombre": nombre,
                       "source": source, "url": url, "color": color,
                       "imagen": imagen, "thumbnail": thumbnail,
-                      "logo": logo, "updated_at": _dt.now().isoformat()}
+                      "logo": logo,
+                      "alojamiento_id": alojamiento_id,
+                      "booking_closed_es_reserva": flag_booking,
+                      "updated_at": _dt.now().isoformat()}
             if logo_bytes:
                 campos["logo_bin"] = Binary(logo_bytes)
                 campos["logo_mime"] = logo_mime or "application/octet-stream"
@@ -2060,6 +2273,8 @@ class DatabaseService:
             return {"success": True, "calendario_id": slug, "nombre": nombre,
                     "source": source, "url": url, "color": color,
                     "thumbnail": thumbnail, "logo": logo,
+                    "alojamiento_id": alojamiento_id,
+                    "booking_closed_es_reserva": flag_booking,
                     "tiene_logo": tiene_logo}
         except Exception as e:
             print(f"❌ Error guardando calendario: {e}")

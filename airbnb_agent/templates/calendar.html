@@ -184,7 +184,7 @@
                 <div class="calendar-filter-bar" id="calendar-filter-bar"></div>
                 {% if is_logged_in %}
                 <div class="calendar-admin-actions">
-                    <button type="button" class="btn-nuevo-calendario" onclick="abrirModalCalendario()">＋ Nuevo calendario</button>
+                    <button type="button" class="btn-nuevo-calendario" onclick="abrirModalAlojamiento()">＋ Nuevo alojamiento</button>
                 </div>
                 {% endif %}
                 <div class="calendar-grid" id="calendar-grid">
@@ -285,14 +285,15 @@
                             {% set is_next = event.id in next_ids %}
                             <div class="reservation-item {{ 'is-reservation' if is_reservation else 'is-blocked' }} {{ 'is-arriendo-pago' if event.source == 'arriendo' else '' }} {{ 'is-past' if is_past else '' }} {{ 'is-deleted' if is_deleted else '' }} {{ 'is-canceled' if is_canceled else '' }} {{ 'is-in-progress' if is_in_progress else '' }} {{ 'is-upcoming' if is_upcoming else '' }} {{ 'is-next' if is_next else '' }} {{ 'is-finished' if is_finished and is_reservation else '' }} {{ 'is-reserved' if is_reservation and not is_deleted and not is_canceled and not is_finished and not is_next and not is_in_progress else '' }}"
                                  data-start="{{ event.start }}" data-end="{{ event.end }}" data-id="{{ event.id }}" data-estado="{{ event.estado }}" data-source="{{ event.source or '' }}"
-                                 data-calendario-id="{{ event.calendario_id or '__legacy__' }}">
+                                 data-calendario-id="{{ event.calendario_id or '__legacy__' }}"
+                                 data-alojamiento-id="{{ event.alojamiento_id or event.calendario_id or '' }}">
                                 {% if event.source == 'arriendo' and is_logged_in %}
                                 {# Pago de arriendo con alias: evento genérico de 1 día, solo admin. #}
                                 {% set cal_imagen = calendarios_imagenes.get(event.calendario_id or '') or {} %}
                                 {% set cal_logo_url = cal_imagen.get('logo_url') or '' %}
                                 {% set cal_thumb = cal_imagen.get('thumbnail') or '' %}
                                 {% set cal_color = cal_imagen.get('color') or '#d97706' %}
-                                {% set cal_nombre = cal_imagen.get('nombre') or '' %}
+                                {% set cal_nombre = cal_imagen.get('alojamiento_nombre') or '' %}
                                 {% if cal_logo_url %}
                                 <img class="reservation-logo" src="{{ cal_logo_url }}" alt="" loading="lazy" style="border-color: {{ cal_color }};">
                                 {% elif cal_thumb %}
@@ -323,7 +324,7 @@
                                 {% set cal_logo_url = cal_imagen.get('logo_url') or '' %}
                                 {% set cal_thumb = cal_imagen.get('thumbnail') or '' %}
                                 {% set cal_color = cal_imagen.get('color') or '#9ca3af' %}
-                                {% set cal_nombre = cal_imagen.get('nombre') or '' %}
+                                {% set cal_nombre = cal_imagen.get('alojamiento_nombre') or '' %}
                                 {% set cal_link_color = cal_imagen.get('color') or '#dc2626' %}
                                 {# El extra existe por su concepto, aunque su valor sea $0. #}
                                 {% set tiene_extra = (event.extra_concepto or '')|trim or event.extra_valor %}
@@ -373,6 +374,13 @@
                                 {% endif %}
                                 
                                 <div class="reservation-type">
+                                    {# Canal: el del evento si lo trae; si no (ej. manual source="admin"), el de su calendario. #}
+                                    {% set canal_fuente = event.source if event.source in ('airbnb', 'booking') else (cal_imagen.get('source') or '') %}
+                                    {% if canal_fuente == 'airbnb' %}
+                                    <img class="channel-logo-inline" src="{{ url_for('static', filename='images/channels/airbnb-logo.svg') }}" alt="Airbnb" title="Airbnb">
+                                    {% elif canal_fuente == 'booking' %}
+                                    <img class="channel-logo-inline" src="{{ url_for('static', filename='images/channels/booking-logo.svg') }}" alt="Booking" title="Booking">
+                                    {% endif %}
                                     {% if cal_nombre %}<span class="calendar-badge">{{ cal_nombre }}</span>{% endif %}
                                     {% if is_deleted %}
                                         <span class="type-badge deleted">🗑️ Eliminado</span>
@@ -507,50 +515,89 @@
         </main>
 
         {% if is_logged_in %}
-        <!-- Modal nuevo/editar calendario (solo admin): nombre + logo + color -->
-        <div id="calendario-modal" class="modal-overlay" style="display: none;">
-            <div class="modal-content">
+        <!-- Ventana ÚNICA de alojamiento: el alojamiento es el padre y sus
+             calendarios/canales se listan y editan dentro de la misma ventana.
+             No hay una ventana separada de calendario. -->
+        <div id="alojamiento-modal" class="modal-overlay" style="display: none;">
+            <div class="modal-content alojamiento-modal-content">
                 <div class="modal-header">
-                    <h3 id="calendario-modal-title">＋ Nuevo calendario</h3>
-                    <button class="modal-close" onclick="cerrarModalCalendario()">&times;</button>
+                    <h3 id="alojamiento-modal-title">＋ Nuevo alojamiento</h3>
+                    <button class="modal-close" onclick="cerrarModalAlojamiento()">&times;</button>
                 </div>
-                <form id="calendario-form" onsubmit="guardarCalendario(event)">
+
+                <!-- 1) El alojamiento (padre): su filtro activa/desactiva todo. -->
+                <form id="alojamiento-form" onsubmit="guardarAlojamiento(event)">
                     <div class="form-group">
-                        <label>🏠 Nombre de la propiedad *</label>
-                        <input type="text" id="cal-nombre" name="nombre" required maxlength="80" placeholder="Ej: Casa Lago">
-                    </div>
-                    <div class="form-row">
-                        <div class="form-group half">
-                            <label>Plataforma</label>
-                            <select id="cal-source" name="source">
-                                <option value="airbnb">Airbnb</option>
-                                <option value="booking">Booking</option>
-                                <option value="otro">Otro</option>
-                            </select>
-                        </div>
-                        <div class="form-group half">
-                            <label>🎨 Color</label>
-                            <input type="color" id="cal-color" name="color" value="#2563eb" class="cal-color-input">
-                        </div>
+                        <label>🏠 Nombre del alojamiento *</label>
+                        <input type="text" id="aloj-nombre" name="nombre" required maxlength="80" placeholder="Ej: Santiago Magno">
+                        <small class="form-hint">Agrupa una propiedad y todos sus canales (Airbnb, Booking, …). El filtro del calendario es por alojamiento.</small>
                     </div>
                     <div class="form-group">
-                        <label>🔗 URL iCal <small>(opcional: sin URL es calendario manual)</small></label>
-                        <input type="url" id="cal-url" name="url" placeholder="https://www.airbnb.com/calendar/ical/....ics">
+                        <label>🎨 Color</label>
+                        <input type="color" id="aloj-color" name="color" value="#dc2626" class="cal-color-input">
                     </div>
-                    <div class="form-group">
-                        <label>🖼️ Logo <small>(opcional: si no subes, se usa imagen por defecto)</small></label>
-                        <input type="file" id="cal-imagen" name="imagen" accept=".png,.jpg,.jpeg,.webp,.svg" onchange="previsualizarLogoCalendario(this)">
-                        <div class="cal-logo-preview-row">
-                            <img id="cal-imagen-preview" class="cal-logo-preview" src="" alt="" style="display:none;">
-                            <small id="cal-imagen-hint" class="form-hint">PNG, JPG, WEBP o SVG hasta 2 MB.</small>
-                        </div>
-                    </div>
-                    <div id="cal-form-error" class="form-error" style="display:none;"></div>
+                    <div id="aloj-form-error" class="form-error" style="display:none;"></div>
                     <div class="modal-actions">
-                        <button type="button" class="btn-secondary" onclick="cerrarModalCalendario()">Cancelar</button>
-                        <button type="submit" class="btn-primary" id="cal-btn-guardar">Crear calendario</button>
+                        <button type="button" class="btn-secondary" onclick="cerrarModalAlojamiento()">Cerrar</button>
+                        <button type="submit" class="btn-primary" id="aloj-btn-guardar">Crear alojamiento</button>
                     </div>
                 </form>
+
+                <!-- 2) Calendarios de ESTE alojamiento: los eventos van por calendario. -->
+                <div id="aloj-calendarios-section" class="aloj-calendarios-section" style="display:none;">
+                    <div class="aloj-calendarios-header">
+                        <h4>Calendarios de este alojamiento</h4>
+                        <button type="button" class="btn-secondary btn-sm" onclick="abrirEditorCalendarioInline('')">＋ Agregar calendario</button>
+                    </div>
+                    <small class="form-hint">Cada calendario es un canal (Airbnb, Booking, otro). Las reservas/eventos se guardan por calendario; al filtrar se activa/desactiva el alojamiento completo.</small>
+                    <div id="aloj-calendarios-list"></div>
+                    <small class="form-hint">Los calendarios de .env se configuran fuera de la app y aquí se muestran como solo lectura.</small>
+
+                    <!-- Editor de calendario DENTRO de esta misma ventana (sin modal separado) -->
+                    <div id="aloj-cal-editor" class="aloj-cal-editor" style="display:none;">
+                        <h5 id="cal-editor-title">＋ Nuevo calendario</h5>
+                        <p class="cal-pertenece">Este calendario pertenece a: <strong id="cal-alojamiento-contexto">—</strong></p>
+                        <form id="calendario-form" onsubmit="guardarCalendario(event)">
+                            <div class="form-group">
+                                <label>🏠 Nombre del calendario *</label>
+                                <input type="text" id="cal-nombre" name="nombre" required maxlength="80" placeholder="Ej: Airbnb, Booking">
+                            </div>
+                            <div class="form-group">
+                                <label>Plataforma</label>
+                                <select id="cal-source" name="source" onchange="actualizarOpcionesFuenteCalendario()">
+                                    <option value="airbnb">Airbnb</option>
+                                    <option value="booking">Booking</option>
+                                    <option value="otro">Otro</option>
+                                </select>
+                                <small class="form-hint">El color lo pone el alojamiento: todos sus calendarios lo asumen.</small>
+                            </div>
+                            <div class="form-group">
+                                <label>🔗 URL iCal <small>(opcional: sin URL es calendario manual)</small></label>
+                                <input type="url" id="cal-url" name="url" placeholder="https://www.airbnb.com/calendar/ical/....ics">
+                            </div>
+                            <div class="form-group cal-booking-flag" id="cal-booking-flag-group" style="display:none;">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="cal-booking-flag" name="booking_closed_es_reserva">
+                                    Interpretar “CLOSED - Not available” como reserva
+                                </label>
+                                <small class="form-hint">Booking usa ese texto para reservas y bloqueos. Actívalo solo si este calendario es de reservas.</small>
+                            </div>
+                            <div class="form-group">
+                                <label>🖼️ Logo <small>(opcional: si no subes, se usa la imagen del alojamiento)</small></label>
+                                <input type="file" id="cal-imagen" name="imagen" accept=".png,.jpg,.jpeg,.webp,.svg" onchange="previsualizarLogoCalendario(this)">
+                                <div class="cal-logo-preview-row">
+                                    <img id="cal-imagen-preview" class="cal-logo-preview" src="" alt="" style="display:none;">
+                                    <small id="cal-imagen-hint" class="form-hint">PNG, JPG, WEBP o SVG hasta 2 MB.</small>
+                                </div>
+                            </div>
+                            <div id="cal-form-error" class="form-error" style="display:none;"></div>
+                            <div class="modal-actions">
+                                <button type="button" class="btn-secondary" onclick="cerrarEditorCalendarioInline()">Cancelar</button>
+                                <button type="submit" class="btn-primary" id="cal-btn-guardar">Crear calendario</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
             </div>
         </div>
         {% endif %}
@@ -602,6 +649,7 @@
             <div class="modal-header">
                 <div class="modal-header-left">
                     <img id="modal-logo" class="modal-cal-logo" src="" alt="" style="display:none;">
+                    <img id="modal-channel-logo" class="modal-channel-logo" src="" alt="" style="display:none;">
                     <h3 id="modal-title">Reserva</h3>
                 </div>
                 <button class="modal-close" onclick="cerrarModal()">&times;</button>
@@ -1437,9 +1485,22 @@
 // ============================================================
         let calendariosDisponibles = [];
         let calendariosActivos = new Set(); // set de calendario_id activos
+        let alojamientosDisponibles = []; // [{alojamiento_id, nombre, color, calendarios:[...]}]
+        let alojamientoEditandoId = '';
+        let alojamientoEditandoNombre = '';
         let includeLegacy = false; // incluir docs sin calendario_id (migración pendiente)
         // Mapa calendario_id -> { logo, thumbnail } para los badges en celdas.
         let calendariosImagenes = {};
+
+        // Nombre ESTABLE del alojamiento cuando aún no tiene documento propio.
+        // Nunca se usa el nombre del calendario: renombrar un calendario no
+        // debe cambiar el chip del filtro (el filtro es por alojamiento).
+        function nombreDesdeAlojamientoId(aid) {
+            const limpio = (aid || '').trim();
+            if (!limpio) return '';
+            return limpio.replace(/_/g, ' ').split(/\s+/).filter(Boolean)
+                .map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+        }
 
         async function loadCalendarFilters() {
             try {
@@ -1449,14 +1510,79 @@
                 // Mapear calendario_id -> {logo, thumbnail, logo_url, color} para los badges en celdas.
                 calendariosImagenes = {};
                 calendariosDisponibles.forEach(c => {
+                    c.alojamiento_id = c.alojamiento_id || c.calendario_id;
                     calendariosImagenes[c.calendario_id] = {
                         nombre: c.nombre || '',
+                        source: c.source || '',
                         logo: c.logo || '',
                         thumbnail: c.thumbnail || '',
                         logo_url: c.logo_url || '',
                         color: c.color || '#9ca3af',
+                        alojamiento_id: c.alojamiento_id,
                     };
                 });
+
+                // Agrupar por alojamiento: una propiedad puede tener Airbnb + Booking.
+                const porId = new Map();
+                (data.alojamientos || []).forEach(a => {
+                    if (!a || !a.alojamiento_id) return;
+                    porId.set(a.alojamiento_id, {
+                        alojamiento_id: a.alojamiento_id,
+                        nombre: a.nombre || nombreDesdeAlojamientoId(a.alojamiento_id),
+                        color: a.color || '',
+                        calendarios: [],
+                        calendario_principal: a.calendario_principal || '',
+                    });
+                });
+                calendariosDisponibles.forEach(c => {
+                    const aid = c.alojamiento_id;
+                    if (!porId.has(aid)) {
+                        porId.set(aid, {
+                            alojamiento_id: aid,
+                            nombre: c.alojamiento_nombre || nombreDesdeAlojamientoId(aid),
+                            color: c.color || '',
+                            calendarios: [],
+                            calendario_principal: '',
+                        });
+                    }
+                    porId.get(aid).calendarios.push(c.calendario_id);
+                });
+                alojamientosDisponibles = Array.from(porId.values());
+                // Resolver calendario principal + heredar logo/imagen del alojamiento
+                // cuando el canal (ej. Booking) no tiene uno propio.
+                alojamientosDisponibles.forEach(a => {
+                    const cals = a.calendarios
+                        .map(cid => calendariosDisponibles.find(c => c.calendario_id === cid))
+                        .filter(Boolean);
+                    const principal = cals.find(c => c.calendario_id === a.alojamiento_id)
+                        || cals.find(c => c.calendario_id === a.calendario_principal)
+                        || cals[0];
+                    a.calendario_principal = principal ? principal.calendario_id : '';
+                    if (!a.nombre) a.nombre = nombreDesdeAlojamientoId(a.alojamiento_id);
+                    if (!a.color && principal) a.color = principal.color || '';
+                    // Todos los calendarios asumen el color del alojamiento.
+                    const colorAloj = a.color || (principal && principal.color) || '#9ca3af';
+                    a.color = colorAloj;
+                    cals.forEach(c => {
+                        c.color = colorAloj;
+                        if (calendariosImagenes[c.calendario_id]) {
+                            calendariosImagenes[c.calendario_id].color = colorAloj;
+                        }
+                        if (c.logo_propio === false && principal) {
+                            c.thumbnail = principal.thumbnail || '';
+                            c.logo = principal.logo || '';
+                            c.logo_url = principal.logo_url || '';
+                            calendariosImagenes[c.calendario_id].thumbnail = c.thumbnail;
+                            calendariosImagenes[c.calendario_id].logo = c.logo;
+                            calendariosImagenes[c.calendario_id].logo_url = c.logo_url;
+                        }
+                    });
+                    a._cals = cals;
+                });
+                // Ocultar alojamientos sin calendarios (no se pueden filtrar).
+                alojamientosDisponibles = alojamientosDisponibles.filter(a => a.calendarios.length > 0);
+                alojamientosDisponibles.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+
                 const validIds = new Set(calendariosDisponibles.map(c => c.calendario_id));
 
                 // Prioridad: URL ?cal=... > localStorage > default (todos activos)
@@ -1475,8 +1601,15 @@
                             const parsed = JSON.parse(saved);
                             const savedIds = new Set(parsed.calendario_ids || []);
                             const savedLegacy = !!parsed.include_legacy;
-                            // Solo aplicar si los ids siguen siendo válidos
+                            // Los calendarios nuevos (ej. Booking agregado al
+                            // alojamiento) se activan aunque el usuario tenga
+                            // filtros guardados de antes; los que ya conocía y
+                            // había desactivado siguen desactivados.
+                            const conocidos = new Set(parsed.known_ids || parsed.calendario_ids || []);
                             const filtered = new Set([...savedIds].filter(id => validIds.has(id)));
+                            [...validIds].forEach(id => {
+                                if (!conocidos.has(id)) filtered.add(id);
+                            });
                             if (filtered.size > 0 || savedIds.size === 0) {
                                 calendariosActivos = filtered;
                                 includeLegacy = savedLegacy && !!data.has_legacy;
@@ -1517,6 +1650,29 @@
             return '';
         }
 
+        // Logos oficiales de canal (assets locales, sin recolorear).
+        const CHANNEL_LOGOS = {
+            airbnb: `${STATIC_BASE}/images/channels/airbnb-logo.svg`,
+            booking: `${STATIC_BASE}/images/channels/booking-logo.svg`,
+        };
+        function channelLogoUrl(source) {
+            return CHANNEL_LOGOS[(source || '').toLowerCase()] || '';
+        }
+        function channelLabel(source) {
+            const s = (source || '').toLowerCase();
+            if (s === 'airbnb') return 'Airbnb';
+            if (s === 'booking') return 'Booking';
+            if (s === 'admin') return 'Manual';
+            if (s === 'arriendo') return 'Arriendo';
+            return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+        }
+        function channelLogoHtml(source, extraClass = '') {
+            const url = channelLogoUrl(source);
+            if (!url) return '';
+            const label = channelLabel(source);
+            return `<img class="${extraClass}" src="${url}" alt="${label}" title="${label}" loading="lazy">`;
+        }
+
         // Orden de tiras sigue el orden del filtro: rojo primero, luego azul.
         // calendariosDisponibles define el orden visual; legacy/unknown al final.
         function indiceCalendario(ev) {
@@ -1548,61 +1704,58 @@
             // Chip "Todos": reset
             const allActive = calendariosActivos.size === calendariosDisponibles.length && !includeLegacy;
             html += `<button class="calendar-filter-chip ${allActive ? 'active' : ''}" data-cal-action="all">
-                <span class="chip-icon">🏠</span><span class="chip-name">Todos</span>
+                <span class="chip-name">Todos</span>
             </button>`;
-            // Un chip por calendario configurado
-            // Paleta determinística por índice (no configurable): el 1er calendario
-            // toma el primer color, el 2do el segundo, etc. Así cada propiedad se
-            // distingue visualmente sin tener que mapear nombres a colores.
+            // Un chip por ALOJAMIENTO (nunca por calendario): Santiago Magno
+            // agrupa Airbnb + Booking y se activa/desactiva completo. Cada
+            // evento/franja sí pertenece a un calendario (su logo de canal).
             const CHIP_PALETTE = [
                 "#dc2626",   // 1) rojo
                 "#2563eb",   // 2) azul
-                    "#059669",   // 3) verde
-                    "#d97706",   // 4) ámbar
-                    "#7c3aed",   // 5) violeta
-                    "#0891b2",   // 6) cyan
-                    "#db2777",   // 7) rosa
-                    "#65a30d",   // 8) lima
-                ];
-                calendariosDisponibles.forEach((c, i) => {
-                    const active = calendariosActivos.has(c.calendario_id);
-                    const sourceIcon = c.source === 'airbnb' ? '🏠' : (c.source === 'booking' ? '🏨' : '📅');
-                    const thumbUrl = calThumbUrl(c);
-                    // Color propio del calendario si trae uno, si no paleta por índice.
-                    const borderColor = c.color || CHIP_PALETTE[i % CHIP_PALETTE.length];
-                    const thumbStyle = `border-color: ${borderColor};`;
-                    const thumbTag = thumbUrl
-                        ? `<img class="chip-thumb" src="${thumbUrl}" alt="" loading="lazy" style="${thumbStyle}" onerror="this.style.display='none'">`
-                        : `<span class="chip-icon" style="color: ${borderColor};">${sourceIcon}</span>`;
-                    // Solo admin puede editar/eliminar calendarios creados por admin.
-                    const delTag = (isAdmin && c.dinamico)
-                        ? `<span class="chip-delete" data-cal-delete="${c.calendario_id}" title="Eliminar calendario">✕</span>`
-                        : '';
-                    const editTag = (isAdmin && c.dinamico)
-                        ? `<span class="chip-edit" data-cal-edit="${c.calendario_id}" title="Editar calendario">✏️</span>`
-                        : '';
-                    html += `<button class="calendar-filter-chip ${active ? 'active' : 'disabled'}"
-                                      data-cal-action="toggle"
-                                      data-calendario-id="${c.calendario_id}"
-                                      title="${c.nombre} (${c.source})">
-                        ${thumbTag}
-                    <span class="chip-name">${c.nombre}</span>${editTag}${delTag}
+                "#059669",   // 3) verde
+                "#d97706",   // 4) ámbar
+                "#7c3aed",   // 5) violeta
+                "#0891b2",   // 6) cyan
+                "#db2777",   // 7) rosa
+                "#65a30d",   // 8) lima
+            ];
+            alojamientosDisponibles.forEach((a, i) => {
+                const cals = a._cals || a.calendarios
+                    .map(cid => calendariosDisponibles.find(c => c.calendario_id === cid))
+                    .filter(Boolean);
+                const activos = cals.filter(c => calendariosActivos.has(c.calendario_id)).length;
+                const active = activos === cals.length && cals.length > 0;
+                const disabled = activos === 0;
+                const partial = activos > 0 && !active;
+                const principal = cals.find(c => c.calendario_id === a.calendario_principal) || cals[0];
+                const thumbUrl = calThumbUrl(principal);
+                const borderColor = a.color || principal?.color || CHIP_PALETTE[i % CHIP_PALETTE.length];
+                const thumbStyle = `border-color: ${borderColor};`;
+                const thumbTag = thumbUrl
+                    ? `<img class="chip-thumb" src="${thumbUrl}" alt="" loading="lazy" style="${thumbStyle}" onerror="this.style.display='none'">`
+                    : `<span class="chip-thumb chip-thumb-empty" style="${thumbStyle}"></span>`;
+                const title = `${a.nombre}: ${cals.map(c => c.nombre || c.calendario_id).join(' + ')}`;
+                const editTag = isAdmin
+                    ? `<span class="chip-edit" data-aloj-edit="${a.alojamiento_id}" title="Editar alojamiento">✏️</span>`
+                    : '';
+                html += `<button class="calendar-filter-chip lodging-chip ${active ? 'active' : (partial ? 'partial' : 'disabled')}"
+                                  data-cal-action="toggle-alojamiento"
+                                  data-alojamiento-id="${a.alojamiento_id}"
+                                  title="${escaparHtml(title)}">
+                    ${thumbTag}
+                    <span class="chip-name">${escaparHtml(a.nombre)}</span>
+                    ${cals.length > 1 ? `<span class="chip-count" title="${cals.length} canales">${cals.length}</span>` : ''}
+                    ${editTag}
                 </button>`;
             });
             bar.innerHTML = html;
             // Bind clicks
             bar.querySelectorAll('.calendar-filter-chip').forEach(btn => {
                 btn.addEventListener('click', (e) => {
-                    const edit = e.target.closest('[data-cal-edit]');
+                    const edit = e.target.closest('[data-aloj-edit]');
                     if (edit) {
                         e.stopPropagation();
-                        abrirModalCalendario(edit.dataset.calEdit);
-                        return;
-                    }
-                    const del = e.target.closest('[data-cal-delete]');
-                    if (del) {
-                        e.stopPropagation();
-                        eliminarCalendario(del.dataset.calDelete);
+                        abrirModalAlojamiento(edit.dataset.alojEdit);
                         return;
                     }
                     onFilterChipClick(btn);
@@ -1616,7 +1769,8 @@
             try {
                 localStorage.setItem('calendar_filters_v3', JSON.stringify({
                     calendario_ids: Array.from(calendariosActivos),
-                    include_legacy: includeLegacy
+                    include_legacy: includeLegacy,
+                    known_ids: calendariosDisponibles.map(c => c.calendario_id)
                 }));
             } catch {}
             updateUrlFilter();
@@ -1628,14 +1782,22 @@
                 // Reset: todos activos, sin legacy
                 calendariosActivos = new Set(calendariosDisponibles.map(c => c.calendario_id));
                 includeLegacy = false;
-            } else if (action === 'toggle') {
-                const cid = btn.dataset.calendarioId;
-                if (calendariosActivos.has(cid)) {
-                    calendariosActivos.delete(cid);
-                } else {
-                    calendariosActivos.add(cid);
-                }
+            } else if (action === 'toggle-alojamiento') {
+                const aid = btn.dataset.alojamientoId;
+                const aloj = alojamientosDisponibles.find(a => a.alojamiento_id === aid);
+                if (!aloj) return;
+                const cals = aloj._cals || aloj.calendarios
+                    .map(cid => calendariosDisponibles.find(c => c.calendario_id === cid))
+                    .filter(Boolean);
+                const ids = cals.map(c => c.calendario_id);
+                const todosActivos = ids.length > 0 && ids.every(id => calendariosActivos.has(id));
+                ids.forEach(id => {
+                    if (todosActivos) calendariosActivos.delete(id);
+                    else calendariosActivos.add(id);
+                });
             }
+            // Sin toggle por calendario: el filtro es solo por alojamiento.
+            // Los eventos sí se pintan por calendario (logo/canal de cada uno).
             persistirFiltrosCalendario();
             renderFilterBar();
             // Refetch del mes con filtro nuevo
@@ -1692,7 +1854,8 @@
                     ingresosMesCache[year + '-' + month] = {
                         arriendo: data.ingresos.arriendo,
                         tinaja: data.ingresos.tinaja,
-                        por_calendario: data.ingresos_por_calendario || {}
+                        por_calendario: data.ingresos_por_calendario || {},
+                        por_alojamiento: data.ingresos_por_alojamiento || data.ingresos_por_calendario || {}
                     };
                 }
                 // v3.0.1: Sobrescribir `events` con la respuesta ya filtrada por
@@ -1743,22 +1906,20 @@
             gastosElectricidadMes = [];
         }
         
-        // Filtrar reservas por mes desplegado
-        // v3.0.0: render subtotales por calendario en widget de Ingresos.
-        // Solo muestra la fila por calendario si hay más de 1 calendario activo,
-        // o si hay legacy (docs sin calendario_id) — para que el usuario
-        // vea qué aporta cada fuente.
+        // v3.12.0: subtotales por alojamiento (Airbnb + Booking juntos).
+        // Si el backend no trae el desglose nuevo, cae a calendario.
         function renderIncomeSubtotals(year, month) {
             const cont = document.getElementById('income-subtotals');
             if (!cont) return;
             const cacheKey = year + '-' + month;
             const cached = ingresosMesCache[cacheKey];
-            const porCal = (cached && cached.por_calendario) || {};
+            const porAloj = (cached && (cached.por_alojamiento || cached.por_calendario)) || {};
+            const esPorAlojamiento = !!(cached && cached.por_alojamiento);
 
-            // Si solo hay 1 calendario activo y no hay legacy, no mostrar.
-            const hayMultiCalendario = (calendariosDisponibles.length > 1) || includeLegacy;
-            const keys = Object.keys(porCal).filter(k => porCal[k].total > 0);
-            if (!hayMultiCalendario || keys.length <= 1) {
+            // Si solo hay 1 alojamiento activo y no hay legacy, no mostrar.
+            const hayMultiAlojamiento = (alojamientosDisponibles.length > 1) || includeLegacy;
+            const keys = Object.keys(porAloj).filter(k => porAloj[k].total > 0);
+            if (!hayMultiAlojamiento || keys.length <= 1) {
                 cont.innerHTML = '';
                 cont.style.display = 'none';
                 return;
@@ -1766,17 +1927,28 @@
             cont.style.display = 'block';
 
             // Construir HTML ordenado por total desc
-            const sorted = keys.sort((a, b) => porCal[b].total - porCal[a].total);
-            let html = '<div class="income-subtotals-title">Por calendario</div>';
-            for (const cid of sorted) {
-                const cal = calendariosDisponibles.find(c => c.calendario_id === cid) || calendariosImagenes[cid] || {};
-                const label = cid === '__legacy__' ? 'Sin asignar' : (cal.nombre || cid);
-                const imgUrl = calThumbUrl(cal);
-                const color = cal.color || '#9ca3af';
-                html += `<div class="income-subtotal-row" data-calendario-id="${cid}" title="${cid}">
+            const sorted = keys.sort((a, b) => porAloj[b].total - porAloj[a].total);
+            let html = '<div class="income-subtotals-title">Por alojamiento</div>';
+            for (const key of sorted) {
+                const aloj = esPorAlojamiento
+                    ? alojamientosDisponibles.find(a => a.alojamiento_id === key)
+                    : null;
+                const cal = !esPorAlojamiento
+                    ? (calendariosDisponibles.find(c => c.calendario_id === key) || calendariosImagenes[key] || {})
+                    : null;
+                const principal = aloj
+                    ? (aloj._cals || []).find(c => c.calendario_id === aloj.calendario_principal)
+                        || (aloj._cals || [])[0]
+                    : cal;
+                const label = key === '__legacy__'
+                    ? 'Sin asignar'
+                    : (aloj?.nombre || cal?.nombre || key);
+                const imgUrl = calThumbUrl(principal);
+                const color = aloj?.color || cal?.color || '#9ca3af';
+                html += `<div class="income-subtotal-row" data-alojamiento-id="${key}" title="${escaparHtml(key)}">
                     ${imgUrl ? `<img class="income-subtotal-logo" src="${imgUrl}" alt="" loading="lazy" style="border-color: ${color};" onerror="this.remove()">` : ''}
-                    <span class="income-subtotal-label">${label}</span>
-                    <span class="income-subtotal-value">$${porCal[cid].total.toLocaleString('es-CL')}</span>
+                    <span class="income-subtotal-label">${escaparHtml(label)}</span>
+                    <span class="income-subtotal-value">$${porAloj[key].total.toLocaleString('es-CL')}</span>
                 </div>`;
             }
             cont.innerHTML = html;
@@ -2160,18 +2332,16 @@
         function construirPildora(ev, carril, flags) {
             const f = flags || {};
             const layout = f.layout || layoutBandasMes || calcularLayoutBandas();
-            // El admin necesita leer el nombre completo. Si la tira sigue
-            // hacia los días siguientes, la etiqueta puede usar ese ancho
-            // (el fondo lo aportan las tiras de los días vecinos).
+            // Etiqueta larga: la tira continúa y el fondo lo aportan días vecinos.
             const etiquetaLarga = f.etiqueta === 'full' && f.der && (isAdmin || f.solo);
+            const cid = ev.calendario_id || '';
+            const cal = calendariosImagenes[cid] || {};
             const pill = document.createElement('div');
             pill.className = 'pill'
                 + (f.izq ? ' con-izq' : '')
                 + (f.der ? ' con-der' : '')
                 + (f.fin ? ' fin' : '')
                 + (etiquetaLarga ? ' label-largo' : '');
-            const cid = ev.calendario_id || '';
-            const cal = calendariosImagenes[cid] || {};
             const color = cal.color || getCalendarioColor(cid);
             // Checkout: terminación curva con un gradiente suave del color,
             // sin glow (el brillo difuminaba la franja y la hacía ver corrida).
@@ -2189,6 +2359,13 @@
             pill.style.height = `${layout.alto}px`;
             pill.style.fontSize = `${Math.max(8, Math.min(12, layout.alto - 6))}px`;
             pill.style.transform = 'none';
+            // Canal: el del evento; si es manual (admin), el de SU calendario.
+            const calCfg = calendariosDisponibles.find(c => c.calendario_id === cid) || {};
+            const canalSource = channelLogoUrl(ev.source) ? (ev.source || '').toLowerCase()
+                : (calCfg.source || cal.source || '');
+            const canalLogo = channelLogoUrl(canalSource);
+            const conCanal = !!canalLogo;
+            if (conCanal) pill.classList.add('pill-con-canal');
             const nombreCal = calendariosDisponibles.find(c => c.calendario_id === cid)?.nombre || '';
             const logo = calLogoUrl(cal);
             const dot = '<span class="pill-dot"></span>';
@@ -2205,8 +2382,9 @@
                 // Conteos: personas (adultos+niños) y mascotas, sin "+" (ej. "2👤", "1🐾").
                 const ad = ev.adultos || 0, ni = ev.ninos || 0, ma = ev.mascotas || 0;
                 const per = ad + ni;
-                const logoAncho = logo ? 11 : 8;
-                const fijo = 12 + logoAncho + 4
+                const logoAncho = logo ? 30 : 8;
+                const canalAncho = conCanal ? 14 : 0;
+                const fijo = 12 + canalAncho + 6 + logoAncho + 4
                     + (per > 1 ? 18 : 0)
                     + (ma > 0 ? 18 : 0);
                 // Sin tira continua no hay fondo vecino donde estirar la
@@ -2235,19 +2413,23 @@
                     nombreMax = Math.max(24, anchoTira - fijo);
                     // Si el nombre no cabe junto a los conteos pero sí solo,
                     // el nombre tiene prioridad sobre las insignias.
-                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + logoAncho + 4));
+                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + canalAncho + logoAncho + 4));
                 }
                 if (soloNombre) {
                     pill.classList.add('pill-solo-nombre');
                     dentro = `<span class="pill-name">${ini}</span>`;
                 } else {
                     dentro = `
-                        ${logo ? `<img src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : dot}
+                        ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
+                        ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
                         <span class="pill-name">${ini}</span>${counts}
                     `;
                 }
             } else if (etiqueta === 'logo') {
-                dentro = `${logo ? `<img src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : dot}`;
+                dentro = `
+                    ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
+                    ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
+                `;
             }
             // 'nada': tira limpia (solo, días intermedios).
             pill.innerHTML = dentro;
@@ -2258,7 +2440,7 @@
             if (nombreMaxSinConteos > 0) {
                 pill.dataset.nombreMaxSinConteos = String(Math.round(nombreMaxSinConteos));
             }
-            pill.title = `${ev.nombre_huesped || ev.summary || ''} — ${nombreCal || cid || (ev.source || '')} — ${ev.start} → ${ev.end}`;
+            pill.title = `${ev.nombre_huesped || ev.summary || ''} — ${nombreCal || cid || (ev.source || '')}${conCanal ? ' (' + channelLabel(canalSource) + ')' : ''} — ${ev.start} → ${ev.end}`;
             if (isAdmin) {
                 pill.addEventListener('click', (e) => { e.stopPropagation(); abrirModalReservaPorId(ev.id); });
             }
@@ -2711,7 +2893,27 @@
             // calendario_id: readonly solo si ya tiene uno asignado.
             // Sin calendario (legacy) se puede elegir por primera vez.
             setCalendarioInModal(data.calendario_id || '', /*readonly=*/!!data.calendario_id);
+            // Canal del modal: el del evento; si es manual (admin), el de su calendario.
+            const calDelEvento = calendariosDisponibles.find(
+                c => c.calendario_id === (data.calendario_id || '')) || {};
+            setCanalEnModal(channelLogoUrl(data.source) ? (data.source || '')
+                : (calDelEvento.source || data.source || ''));
             actualizarLinkPagoTinaja();
+        }
+
+        function setCanalEnModal(source) {
+            const img = document.getElementById('modal-channel-logo');
+            if (!img) return;
+            const url = channelLogoUrl(source);
+            if (url) {
+                img.src = url;
+                img.alt = channelLabel(source);
+                img.title = `Reservado en ${channelLabel(source)}`;
+                img.style.display = 'inline-block';
+            } else {
+                img.style.display = 'none';
+                img.removeAttribute('src');
+            }
         }
 
         /**
@@ -2737,15 +2939,30 @@
             const logo = document.getElementById('modal-logo');
             const hint = document.getElementById('reserva-calendario-hint');
 
-            // Reconstruir opciones desde calendariosDisponibles (cache de /api/calendarios)
+            // Reconstruir opciones desde calendariosDisponibles agrupadas por
+            // alojamiento: Santiago Magno > Airbnb / Booking.
             select.innerHTML = '<option value="">— Sin asignar —</option>';
-            calendariosDisponibles.forEach(c => {
+            const agregarOpcion = (parent, c) => {
                 const opt = document.createElement('option');
                 opt.value = c.calendario_id;
                 opt.textContent = c.nombre;
                 if (c.calendario_id === calendarioId) opt.selected = true;
-                select.appendChild(opt);
-            });
+                parent.appendChild(opt);
+            };
+            if (alojamientosDisponibles.length) {
+                alojamientosDisponibles.forEach(a => {
+                    const cals = a._cals || a.calendarios
+                        .map(cid => calendariosDisponibles.find(c => c.calendario_id === cid))
+                        .filter(Boolean);
+                    if (!cals.length) return;
+                    const group = document.createElement('optgroup');
+                    group.label = a.nombre;
+                    cals.forEach(c => agregarOpcion(group, c));
+                    select.appendChild(group);
+                });
+            } else {
+                calendariosDisponibles.forEach(c => agregarOpcion(select, c));
+            }
             // Si el calendarioId no está en los disponibles (legacy), agregarlo igual
             if (calendarioId && !calendariosDisponibles.find(c => c.calendario_id === calendarioId)) {
                 const opt = document.createElement('option');
@@ -2817,6 +3034,7 @@
             title.textContent = 'Nueva Reserva/Bloqueo';
             // Dropdown EDITABLE para nueva reserva (sin valor preseleccionado).
             setCalendarioInModal('', /*readonly=*/false);
+            setCanalEnModal('');
 
             try {
                 const res = await fetch(`/api/reserva/por-fecha/${fecha}`, { credentials: 'include' });
@@ -2853,14 +3071,18 @@
                 const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1).toLowerCase();
                 const totalPersonas = (r.adultos || 0) + (r.ninos || 0);
                 const precio = r.precio ? `$${(r.precio || 0).toLocaleString('es-CL')}` : '';
-                const sourceIcon = r.source === 'airbnb' ? '🏠' : (r.source === 'booking' ? '🏨' : '📅');
+                // Canal: el del evento; si es manual (admin), el de su calendario.
+                const calCfgD = calendariosDisponibles.find(c => c.calendario_id === (r.calendario_id || '')) || {};
+                const canalSrcD = channelLogoUrl(r.source) ? r.source : (calCfgD.source || r.source || '');
+                const canalLogo = channelLogoHtml(canalSrcD, 'multi-reserva-channel-logo');
                 const calD = calendariosImagenes[r.calendario_id || ''] || {};
                 const thumbD = calThumbUrl(calD) || calLogoUrl(calD);
                 const colD = calD.color || getCalendarioColor(r.calendario_id || '');
                 card.innerHTML = `
                     <div class="multi-reserva-card-header">
                         ${thumbD ? `<img class="multi-reserva-thumb" src="${thumbD}" alt="" loading="lazy" style="border-color: ${colD};" onerror="this.remove()">` : '<span class="multi-reserva-dot"></span>'}
-                        <span class="multi-reserva-source">${sourceIcon} ${escaparHtml(nombreCalD || r.calendario_id || r.source || '')}</span>
+                        ${canalLogo}
+                        <span class="multi-reserva-source">${escaparHtml(nombreCalD || r.calendario_id || r.source || '')}</span>
                         <span class="multi-reserva-estado estado-${r.estado}">${r.estado}</span>
                     </div>
                     <div class="multi-reserva-card-body">
@@ -2978,55 +3200,127 @@
         // ============================================================
         // Modal NUEVO CALENDARIO (solo admin)
         // ============================================================
-        function abrirModalCalendario(calendarioId) {
+        function actualizarOpcionesFuenteCalendario(autoFlag = true) {
+            const source = (document.getElementById('cal-source').value || 'airbnb').toLowerCase();
+            const bookingGroup = document.getElementById('cal-booking-flag-group');
+            const bookingFlag = document.getElementById('cal-booking-flag');
+            const urlInput = document.getElementById('cal-url');
+            const form = document.getElementById('calendario-form');
+            if (!form) return;
+            if (bookingGroup) bookingGroup.style.display = source === 'booking' ? 'block' : 'none';
+            if (source !== 'booking') {
+                if (bookingFlag) bookingFlag.checked = false;
+            } else if (autoFlag && bookingFlag) {
+                // Un calendario Booking nuevo normalmente representa reservas.
+                // El usuario puede desactivarlo si el feed solo trae bloqueos.
+                bookingFlag.checked = true;
+            }
+            if (urlInput) {
+                if (source === 'airbnb') {
+                    urlInput.placeholder = 'https://www.airbnb.com/calendar/ical/....ics';
+                } else if (source === 'booking') {
+                    urlInput.placeholder = 'https://ical.booking.com/v1/export?t=...';
+                } else {
+                    urlInput.placeholder = 'https://...';
+                }
+            }
+            // Sugerir nombre "Santiago Magno Booking" al crear un calendario.
+            if (!form.dataset.editId && autoFlag) {
+                const aid = form.dataset.alojamientoId || '';
+                const aloj = alojamientosDisponibles.find(a => a.alojamiento_id === aid);
+                const base = (aloj && aloj.nombre)
+                    || (aid && aid === alojamientoEditandoId ? alojamientoEditandoNombre : '')
+                    || '';
+                const nombreInput = document.getElementById('cal-nombre');
+                if (base && nombreInput) {
+                    const sugerido = `${base} ${channelLabel(source)}`;
+                    const actual = (nombreInput.value || '').trim();
+                    if (!actual || actual.startsWith(base + ' ')) {
+                        nombreInput.value = sugerido;
+                    }
+                }
+            }
+        }
+
+        function alojamientoPorId(aid) {
+            return alojamientosDisponibles.find(a => a.alojamiento_id === aid) || null;
+        }
+
+        // Editor de calendario DENTRO de la ventana del alojamiento.
+        // El padre es fijo: el alojamiento que se está editando. Un calendario
+        // pertenece a UN solo alojamiento y no se mueve desde aquí.
+        function abrirEditorCalendarioInline(calendarioId = '') {
             if (!isAdmin) return;
-            const modal = document.getElementById('calendario-modal');
-            if (!modal) return;
+            const panel = document.getElementById('aloj-cal-editor');
+            if (!panel) return;
             const form = document.getElementById('calendario-form');
             form.reset();
             form.dataset.editId = '';
-            const title = document.getElementById('calendario-modal-title');
+            const aid = alojamientoEditandoId || '';
+            form.dataset.alojamientoId = aid;
+            const title = document.getElementById('cal-editor-title');
             const btn = document.getElementById('cal-btn-guardar');
             const preview = document.getElementById('cal-imagen-preview');
             const hint = document.getElementById('cal-imagen-hint');
             const err = document.getElementById('cal-form-error');
             err.style.display = 'none';
             err.textContent = '';
-            if (calendarioId) {
-                // Modo edición: precargar datos del calendario dinámico.
-                const cal = calendariosDisponibles.find(c => c.calendario_id === calendarioId);
-                if (!cal) return;
+            // Limpieza total al abrir: nada del calendario anterior (ni del
+            // alojamiento) queda en el editor.
+            preview.style.display = 'none';
+            preview.removeAttribute('src');
+            hint.textContent = 'PNG, JPG, WEBP o SVG hasta 2 MB.';
+            document.getElementById('cal-booking-flag').checked = false;
+            document.getElementById('cal-booking-flag-group').style.display = 'none';
+            const fileInput = document.getElementById('cal-imagen');
+            if (fileInput) fileInput.value = '';
+
+            const cal = calendarioId
+                ? calendariosDisponibles.find(c => c.calendario_id === calendarioId)
+                : null;
+            if (calendarioId && !cal) return;
+            // Solo se editan calendarios que ya pertenecen a este alojamiento.
+            if (cal && (cal.alojamiento_id || cal.calendario_id) !== aid) return;
+            const aloj = alojamientoPorId(aid);
+            const alojNombre = (aloj && aloj.nombre) || alojamientoEditandoNombre || aid || '—';
+            document.getElementById('cal-alojamiento-contexto').textContent = alojNombre;
+
+            if (cal) {
                 form.dataset.editId = calendarioId;
-                title.textContent = `✏️ Editar ${cal.nombre}`;
+                title.textContent = `✏️ Editar calendario ${cal.nombre} (${channelLabel(cal.source) || 'Canal'})`;
                 btn.textContent = 'Guardar cambios';
                 document.getElementById('cal-nombre').value = cal.nombre || '';
                 document.getElementById('cal-source').value = cal.source || 'airbnb';
                 document.getElementById('cal-url').value = cal.url || '';
-                document.getElementById('cal-color').value = /^#[0-9a-fA-F]{6}$/.test(cal.color || '') ? cal.color : '#2563eb';
-                const actual = cal.logo_url || (cal.thumbnail ? `${STATIC_BASE}/${cal.thumbnail}` : '');
+                document.getElementById('cal-booking-flag').checked = !!cal.booking_closed_es_reserva;
+                // Solo logo PROPIO del calendario; el heredado del alojamiento
+                // no se presenta como si fuera de este calendario.
+                const actual = cal.logo_propio === false
+                    ? ''
+                    : (cal.logo_url || (cal.thumbnail ? `${STATIC_BASE}/${cal.thumbnail}` : ''));
                 if (actual) {
                     preview.src = actual;
                     preview.style.display = 'inline-block';
-                    hint.textContent = 'Logo actual (sube otro para reemplazarlo).';
-                } else {
-                    preview.style.display = 'none';
-                    preview.removeAttribute('src');
-                    hint.textContent = 'PNG, JPG, WEBP o SVG hasta 2 MB.';
+                    hint.textContent = 'Logo propio actual (sube otro para reemplazarlo).';
+                } else if (cal.logo_propio === false) {
+                    hint.textContent = 'Sin logo propio: usa la imagen del alojamiento.';
                 }
+                actualizarOpcionesFuenteCalendario(false);
             } else {
-                title.textContent = '＋ Nuevo calendario';
+                title.textContent = `＋ Nuevo calendario para ${alojNombre}`;
                 btn.textContent = 'Crear calendario';
-                document.getElementById('cal-color').value = '#2563eb';
-                preview.style.display = 'none';
-                preview.removeAttribute('src');
-                hint.textContent = 'PNG, JPG, WEBP o SVG hasta 2 MB.';
+                document.getElementById('cal-source').value = 'airbnb';
+                document.getElementById('cal-url').value = '';
+                document.getElementById('cal-booking-flag').checked = false;
+                actualizarOpcionesFuenteCalendario(true);
             }
-            modal.style.display = 'flex';
+            panel.style.display = 'block';
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
 
-        function cerrarModalCalendario() {
-            const modal = document.getElementById('calendario-modal');
-            if (modal) modal.style.display = 'none';
+        function cerrarEditorCalendarioInline() {
+            const panel = document.getElementById('aloj-cal-editor');
+            if (panel) panel.style.display = 'none';
         }
 
         function previsualizarLogoCalendario(input) {
@@ -3052,12 +3346,141 @@
             reader.readAsDataURL(file);
         }
 
+        // ============================================================
+        // Modal ALOJAMIENTO (agrupa calendarios/canales)
+        // ============================================================
+        function abrirModalAlojamiento(alojamientoId = '') {
+            if (!isAdmin) return;
+            const modal = document.getElementById('alojamiento-modal');
+            if (!modal) return;
+            const form = document.getElementById('alojamiento-form');
+            form.reset();
+            form.dataset.editId = alojamientoId || '';
+            alojamientoEditandoId = alojamientoId || '';
+            const aloj = alojamientoPorId(alojamientoId);
+            if (aloj) alojamientoEditandoNombre = aloj.nombre || '';
+            const nombre = aloj ? aloj.nombre : (alojamientoId ? alojamientoEditandoNombre : '') || '';
+            document.getElementById('aloj-nombre').value = nombre;
+            const color = aloj && /^#[0-9a-fA-F]{6}$/.test(aloj.color || '')
+                ? aloj.color : '#dc2626';
+            document.getElementById('aloj-color').value = color;
+            document.getElementById('alojamiento-modal-title').textContent = alojamientoId
+                ? `🏠 ${nombre || 'Editar alojamiento'}`
+                : '＋ Nuevo alojamiento';
+            document.getElementById('aloj-btn-guardar').textContent = alojamientoId
+                ? 'Guardar cambios' : 'Crear alojamiento';
+            const err = document.getElementById('aloj-form-error');
+            err.style.display = 'none';
+            err.textContent = '';
+            const section = document.getElementById('aloj-calendarios-section');
+            section.style.display = alojamientoId ? 'block' : 'none';
+            cerrarEditorCalendarioInline();
+            renderAlojamientoCalendarios();
+            modal.style.display = 'flex';
+        }
+
+        function cerrarModalAlojamiento() {
+            const modal = document.getElementById('alojamiento-modal');
+            if (modal) modal.style.display = 'none';
+            alojamientoEditandoId = '';
+        }
+
+        function renderAlojamientoCalendarios() {
+            const list = document.getElementById('aloj-calendarios-list');
+            if (!list) return;
+            const aloj = alojamientoPorId(alojamientoEditandoId);
+            const cals = (aloj && (aloj._cals || aloj.calendarios
+                .map(cid => calendariosDisponibles.find(c => c.calendario_id === cid))
+                .filter(Boolean))) || [];
+            if (!cals.length) {
+                list.innerHTML = '<div class="aloj-cal-empty">Sin calendarios todavía. Agrega Airbnb y/o Booking.</div>';
+                return;
+            }
+            list.innerHTML = cals.map(c => {
+                const logo = calThumbUrl(c);
+                const canal = channelLogoHtml(c.source, 'aloj-cal-channel-logo');
+                const acciones = (isAdmin && c.dinamico)
+                    ? `<button type="button" class="btn-secondary btn-sm" data-cal-edit="${c.calendario_id}">Editar</button>
+                       <button type="button" class="btn-danger btn-sm" data-cal-delete="${c.calendario_id}">Eliminar</button>`
+                    : '<span class="aloj-cal-env" title="Configurado en .env">.env</span>';
+                return `<div class="aloj-cal-row" data-calendario-id="${c.calendario_id}">
+                    ${logo ? `<img class="aloj-cal-logo" src="${logo}" alt="" loading="lazy" onerror="this.remove()">` : '<span class="aloj-cal-logo aloj-cal-logo-empty"></span>'}
+                    <div class="aloj-cal-main">
+                        <div class="aloj-cal-title">${canal}<span>${escaparHtml(c.nombre || c.calendario_id)}</span><span class="aloj-cal-source">${escaparHtml(channelLabel(c.source) || c.source || '')}</span>${c.booking_closed_es_reserva ? '<span class="aloj-cal-source">CLOSED = reserva</span>' : ''}</div>
+                        <div class="aloj-cal-url">${c.url ? escaparHtml(c.url) : 'Calendario manual'}</div>
+                    </div>
+                    <div class="aloj-cal-actions">${acciones}</div>
+                </div>`;
+            }).join('');
+            list.querySelectorAll('[data-cal-edit]').forEach(btn => {
+                btn.addEventListener('click', () => abrirEditorCalendarioInline(btn.dataset.calEdit));
+            });
+            list.querySelectorAll('[data-cal-delete]').forEach(btn => {
+                btn.addEventListener('click', () => eliminarCalendario(btn.dataset.calDelete));
+            });
+        }
+
+        async function guardarAlojamiento(e) {
+            e.preventDefault();
+            if (!isAdmin) return;
+            const form = document.getElementById('alojamiento-form');
+            const err = document.getElementById('aloj-form-error');
+            const btn = document.getElementById('aloj-btn-guardar');
+            const editId = form.dataset.editId || '';
+            const nombre = (document.getElementById('aloj-nombre').value || '').trim();
+            const color = document.getElementById('aloj-color').value || '';
+            err.style.display = 'none';
+            err.textContent = '';
+            if (!nombre) return;
+            btn.disabled = true;
+            btn.textContent = 'Guardando…';
+            try {
+                const res = await fetch(editId ? `/api/alojamientos/${encodeURIComponent(editId)}` : '/api/alojamientos', {
+                    method: editId ? 'PUT' : 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ nombre, color }),
+                });
+                const text = await res.text();
+                let data;
+                try { data = JSON.parse(text); } catch {
+                    throw new Error(`El servidor devolvió un error inesperado (HTTP ${res.status}).`);
+                }
+                if (!res.ok || !data.success) {
+                    throw new Error(data.error || 'No se pudo guardar el alojamiento');
+                }
+                const aid = data.alojamiento_id || editId;
+                alojamientoEditandoId = aid;
+                alojamientoEditandoNombre = data.nombre || nombre;
+                form.dataset.editId = aid;
+                document.getElementById('alojamiento-modal-title').textContent = `🏠 ${alojamientoEditandoNombre}`;
+                document.getElementById('aloj-btn-guardar').textContent = 'Guardar cambios';
+                document.getElementById('aloj-calendarios-section').style.display = 'block';
+                document.getElementById('aloj-color').value = data.color || color || '#dc2626';
+                await loadCalendarFilters();
+                renderFilterBar();
+                persistirFiltrosCalendario();
+                renderAlojamientoCalendarios();
+                // Al crear, abrir directamente el alta del primer canal
+                // (editor integrado en esta misma ventana).
+                if (!editId) abrirEditorCalendarioInline('');
+            } catch (ex) {
+                err.textContent = ex.message;
+                err.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = form.dataset.editId ? 'Guardar cambios' : 'Crear alojamiento';
+            }
+        }
+
         async function guardarCalendario(e) {
             e.preventDefault();
             if (!isAdmin) return;
+            const form = document.getElementById('calendario-form');
             const err = document.getElementById('cal-form-error');
             const btn = document.getElementById('cal-btn-guardar');
-            const editId = document.getElementById('calendario-form').dataset.editId || '';
+            const editId = form.dataset.editId || '';
+            const alojamientoId = form.dataset.alojamientoId || '';
             const esEdicion = !!editId;
             err.style.display = 'none';
             btn.disabled = true;
@@ -3067,7 +3490,15 @@
                 fd.append('nombre', document.getElementById('cal-nombre').value.trim());
                 fd.append('source', document.getElementById('cal-source').value);
                 fd.append('url', document.getElementById('cal-url').value.trim());
-                fd.append('color', document.getElementById('cal-color').value);
+                // El color lo pone el alojamiento: todos sus calendarios lo asumen.
+                fd.append('color', document.getElementById('aloj-color').value || '');
+                if (alojamientoId) fd.append('alojamiento_id', alojamientoId);
+                // Nombre propio del alojamiento padre (estable): si el documento
+                // aún no existe, se crea con este nombre y no con el del calendario.
+                fd.append('alojamiento_nombre',
+                    (document.getElementById('aloj-nombre').value || '').trim() || alojamientoEditandoNombre || '');
+                fd.append('booking_closed_es_reserva',
+                    document.getElementById('cal-booking-flag').checked ? 'true' : 'false');
                 const fileInput = document.getElementById('cal-imagen');
                 if (fileInput.files && fileInput.files[0]) {
                     const file = fileInput.files[0];
@@ -3082,8 +3513,6 @@
                 const res = await fetch(esEdicion ? `/api/calendarios/${encodeURIComponent(editId)}` : '/api/calendarios', {
                     method: esEdicion ? 'PUT' : 'POST', body: fd, credentials: 'include',
                 });
-                // Parseo defensivo: ante un error inesperado del servidor (p. ej.
-                // página HTML), mostrar mensaje legible en vez de reventar.
                 const text = await res.text();
                 let data;
                 try {
@@ -3094,13 +3523,15 @@
                 if (!res.ok || !data.success) {
                     throw new Error(data.error || (esEdicion ? 'No se pudo guardar los cambios' : 'No se pudo crear el calendario'));
                 }
-                cerrarModalCalendario();
-                // Activar el calendario y refrescar todo
-                calendariosActivos.add(data.calendario_id);
+                const cid = data.calendario_id || editId;
+                cerrarEditorCalendarioInline();
                 await loadCalendarFilters();
-                calendariosActivos.add(data.calendario_id);
+                if (cid) calendariosActivos.add(cid);
                 renderFilterBar();
                 persistirFiltrosCalendario();
+                // Seguir dentro de la misma ventana del alojamiento.
+                if (alojamientoId) alojamientoEditandoId = alojamientoId;
+                renderAlojamientoCalendarios();
                 await cargarMes(currentYear, currentMonth);
             } catch (ex) {
                 err.textContent = ex.message;
@@ -3127,12 +3558,14 @@
                 calendariosActivos.delete(calendarioId);
                 await loadCalendarFilters();
                 persistirFiltrosCalendario();
+                renderFilterBar();
+                renderAlojamientoCalendarios();
                 await cargarMes(currentYear, currentMonth);
             } catch (ex) {
                 alert(ex.message);
             }
         }
-        
+
         async function guardarReserva(e) {
             e.preventDefault();
 
@@ -3235,13 +3668,7 @@
             if (e.target.id === 'reserva-modal') cerrarModal();
         });
 
-        const calModal = document.getElementById('calendario-modal');
-        if (calModal) {
-            calModal.addEventListener('click', (e) => {
-                if (e.target.id === 'calendario-modal') cerrarModalCalendario();
-            });
-        }
-        
+
         // ============================================================
         // GASTOS POR CALENDARIO (v3.7.0): helpers compartidos
         // ============================================================
