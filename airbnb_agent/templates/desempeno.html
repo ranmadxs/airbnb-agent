@@ -1336,7 +1336,8 @@
                 const ninosVal = d ? (d.ninos || 0) : 0;
                 const mascotasVal = d ? (d.mascotas || 0) : 0;
                 totalArriendoAnual += arriendo;
-                const apc = d ? (d.arriendo_por_calendario || {}) : {};
+                // v3.12.0: desglose por alojamiento (Airbnb + Booking juntos).
+                const apc = d ? (d.arriendo_por_alojamiento || d.arriendo_por_calendario || {}) : {};
                 for (const [cid, vals] of Object.entries(apc)) {
                     arriendoPorCalAnual[cid] = (arriendoPorCalAnual[cid] || 0) + (vals.arriendo || 0);
                 }
@@ -1417,7 +1418,7 @@
             actualizarStatsAnual(puntos.length);
         }
 
-        // Desglose del Arriendo anual por calendario (suma al total mostrado).
+        // Desglose del Arriendo anual por alojamiento (suma al total mostrado).
         function renderizarDesgloseArriendoAnual() {
             const cont = document.getElementById('anual-desglose-arriendo');
             if (!cont) return;
@@ -1431,10 +1432,13 @@
             }
             cont.style.display = 'flex';
             const fmt = (v) => '$' + Math.round(v).toLocaleString('es-CL');
-            cont.innerHTML = entradas.map(([cid, total]) => {
-                const cal = (calendariosPropiedad || []).find(c => c.calendario_id === cid);
-                const nombre = cid === '__legacy__' ? 'Sin asignar' : (cal?.nombre || cid);
-                const color = cal?.color || '#9ca3af';
+            cont.innerHTML = entradas.map(([aid, total]) => {
+                const aloj = (alojamientosPropiedad || []).find(a => a.alojamiento_id === aid);
+                const cal = (calendariosPropiedad || []).find(c => c.calendario_id === aid);
+                const nombre = aid === '__legacy__'
+                    ? 'Sin asignar'
+                    : (aloj?.nombre || cal?.nombre || aid);
+                const color = aloj?.color || cal?.color || '#9ca3af';
                 return `<div class="desempeno-anual-cal-item" title="${escapeHtml(nombre)}">`
                     + `<span class="desempeno-anual-cal-dot" style="background:${escapeHtml(color)};"></span>`
                     + `<span class="desempeno-anual-cal-nombre">${escapeHtml(nombre)}</span>`
@@ -2212,6 +2216,7 @@
         let trxEditingCat = '';
         let trxEditingCal = '';
         let calendariosPropiedad = [];
+        let alojamientosPropiedad = [];
 
         async function cargarCalendariosPropiedad() {
             if (calendariosPropiedad.length) return calendariosPropiedad;
@@ -2219,9 +2224,11 @@
                 const resp = await fetchConTimeout('/api/calendarios', 10000);
                 const data = await resp.json();
                 calendariosPropiedad = data.configured || [];
+                alojamientosPropiedad = data.alojamientos || [];
             } catch (err) {
                 console.error('Error cargando calendarios:', err);
                 calendariosPropiedad = [];
+                alojamientosPropiedad = [];
             }
             return calendariosPropiedad;
         }

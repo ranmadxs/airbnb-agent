@@ -163,9 +163,11 @@ class TestCalendarioExtras:
         assert "$5.000" not in html
         assert "$8.000" not in html
 
-    def test_tarjeta_muestra_nombre_calendario_y_color_en_boton_airbnb(
+    def test_tarjeta_muestra_nombre_alojamiento_y_color_en_boton_airbnb(
         self, app_module, logged_in_flask_client
     ):
+        # La tarjeta muestra el nombre del ALOJAMIENTO (documento propio),
+        # nunca el nombre actual del calendario.
         app_module.airbnb_service.calendars = [
             {
                 "calendario_id": "paraiso_estacion_2",
@@ -173,7 +175,12 @@ class TestCalendarioExtras:
                 "source": "airbnb",
                 "url": "https://example.com/p.ics",
                 "color": "#0ea5e9",
+                "alojamiento_id": "paraiso_estacion_2",
             },
+        ]
+        app_module.db_service.listar_alojamientos.return_value = [
+            {"alojamiento_id": "paraiso_estacion_2",
+             "nombre": "Paraíso Estación 2", "color": "#0ea5e9"},
         ]
         app_module.db_service.listar_calendarios.return_value = []
         app_module.db_service.obtener_eventos_formato_ical.return_value = [
@@ -189,6 +196,42 @@ class TestCalendarioExtras:
 
         assert '<span class="calendar-badge">Paraíso Estación 2</span>' in html
         assert 'class="reservation-link-btn" style="--cal-color: #0ea5e9;"' in html
+
+    def test_evento_manual_en_calendario_airbnb_muestra_logo_airbnb(
+        self, app_module, logged_in_flask_client
+    ):
+        # Bug: eventos con source="admin" sobre un calendario Airbnb no
+        # mostraban el logo de Airbnb (Booking sí, porque su source propio
+        # viene en el evento). El canal debe salir del calendario del evento.
+        app_module.airbnb_service.calendars = [
+            {
+                "calendario_id": "paraiso_estacion_2",
+                "nombre": "Paraíso Estación 2",
+                "source": "airbnb",
+                "url": "https://example.com/p.ics",
+                "color": "#0ea5e9",
+                "alojamiento_id": "paraiso_estacion_2",
+            },
+        ]
+        app_module.db_service.listar_alojamientos.return_value = [
+            {"alojamiento_id": "paraiso_estacion_2",
+             "nombre": "Paraíso Estación 2", "color": "#0ea5e9"},
+        ]
+        app_module.db_service.listar_calendarios.return_value = []
+        app_module.db_service.obtener_eventos_formato_ical.return_value = [
+            _evento(
+                id="r-manual",
+                nombre_huesped="Gabriel Sánchez Puerta",
+                source="admin",
+                calendario_id="paraiso_estacion_2",
+                reservation_url=None,
+            ),
+        ]
+
+        html = logged_in_flask_client.get("/").get_data(as_text=True)
+
+        assert 'images/channels/airbnb-logo.svg' in html
+        assert 'class="channel-logo-inline"' in html
 
     def test_modal_incluye_selector_y_texto_otro(self, app_module, logged_in_flask_client):
         app_module.db_service.obtener_eventos_formato_ical.return_value = []

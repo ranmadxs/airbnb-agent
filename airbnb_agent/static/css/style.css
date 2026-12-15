@@ -1296,8 +1296,8 @@ header {
    Border color: el JS aplica inline style (border-color) según la paleta
    por índice: 1er calendario = rojo, 2do = azul, 3ro = verde, etc. */
 .calendar-filter-chip .chip-thumb {
-    width: 24px;
-    height: 24px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     object-fit: cover;
     flex-shrink: 0;
@@ -2408,13 +2408,42 @@ header {
 .day-cell.multi-band .pill.fin {
     right: 25%;
 }
-.day-cell.multi-band .pill img {
-    width: 11px;
-    height: 11px;
+.day-cell.multi-band .pill {
+    overflow: visible;
+}
+.day-cell.multi-band .pill .pill-canal-logo {
+    /* Logo del canal (Airbnb / Booking) al inicio de la tira. */
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
     object-fit: cover;
     flex-shrink: 0;
     background: #fff;
+    border: 1px solid rgba(0,0,0,0.12);
+    margin-right: 6px;
+}
+.day-cell.multi-band .pill .pill-logo {
+    /* Logo del alojamiento: 100 % más grande que antes (doble diámetro). */
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+    background: #fff;
+    border: 1px solid rgba(0,0,0,0.12);
+    margin-right: 6px;
+    /* Sobresale simétricamente de la tira para no perderse. */
+    transform: translateY(-50%);
+    position: relative;
+    top: 50%;
+}
+.day-cell.multi-band .pill .pill-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.9);
+    flex-shrink: 0;
+    margin-left: 3px;
 }
 .day-cell.multi-band .pill .pill-dot {
     width: 8px;
@@ -4455,3 +4484,130 @@ footer {
 /* Link copa Ranking junto a Total del Mes: pill centrado, sin subrayado */
 .ranking-cup-link { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 8px auto 0; padding: 6px 16px; border-radius: 999px; background: #fff8e6; border: 1px solid #f0d48a; color: #8a5a00; font-weight: 700; font-size: 0.85em; text-decoration: none; width: fit-content; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
 .ranking-cup-link:hover { background: #ffefc2; text-decoration: none; }
+
+/* ============================================================
+ * v3.12.0 — Alojamientos + canales (Airbnb/Booking)
+ * ============================================================ */
+#alojamiento-modal { z-index: 1000; }
+.alojamiento-modal-content { max-width: 640px; }
+.cal-readonly-input { background: #f3f4f6; color: #374151; cursor: default; }
+.checkbox-label { display: flex; align-items: flex-start; gap: 8px; font-weight: 500; line-height: 1.35; }
+.checkbox-label input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
+.btn-sm { padding: 6px 10px !important; font-size: 0.8em !important; border-radius: 8px !important; }
+
+/* Chip por alojamiento: propiedad + logos de sus canales. */
+.calendar-filter-chip.lodging-chip { padding-right: 9px; }
+.calendar-filter-chip.lodging-chip .chip-name { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-filter-chip.partial { border-color: #f59e0b; background: #fffbeb; }
+.calendar-filter-chip.disabled { opacity: 0.55; }
+.chip-channels { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.chip-channel {
+    width: 17px;
+    height: 17px;
+    object-fit: contain;
+    background: #fff;
+    border-radius: 50%;
+    padding: 1px;
+    border: 1px solid rgba(0,0,0,0.12);
+    flex-shrink: 0;
+}
+.chip-thumb-empty {
+    display: inline-block;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: #fff;
+    border: 2px solid rgba(0,0,0,0.08);
+    flex-shrink: 0;
+}
+.calendar-filter-chip .chip-count { font-size: 0.75em; }
+
+/* Logo del canal al INICIO de la franja: mitad dentro, mitad fuera.
+   El logo de la propiedad queda dentro de la franja. */
+/* La clase pill-con-canal ya no mueve un badge absoluto; el logo del canal
+   va dentro de la tira (.pill-canal-logo). Se conserva solo por compatibilidad. */
+.day-cell.multi-band .pill.pill-con-canal {
+    overflow: visible;
+    padding-left: 2px;
+}
+
+/* Logo de canal en lista de reservas / modal / drawer. */
+.channel-logo-inline {
+    width: 19px;
+    height: 19px;
+    object-fit: contain;
+    background: #fff;
+    border-radius: 50%;
+    padding: 2px;
+    border: 1px solid #e5e7eb;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+.modal-channel-logo {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    background: #fff;
+    border-radius: 50%;
+    padding: 2px;
+    border: 1px solid #e5e7eb;
+    flex-shrink: 0;
+}
+.multi-reserva-channel-logo {
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+    background: #fff;
+    border-radius: 50%;
+    padding: 2px;
+    border: 1px solid #e5e7eb;
+    flex-shrink: 0;
+}
+
+/* Editor de alojamiento: filas de calendarios/canales. */
+.aloj-calendarios-section { margin-top: 18px; border-top: 1px solid #e5e7eb; padding-top: 14px; }
+.aloj-calendarios-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.aloj-calendarios-header h4 { margin: 0; font-size: 1em; }
+.aloj-cal-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    margin-bottom: 8px;
+    background: #fafafa;
+}
+.aloj-cal-logo { width: 34px; height: 34px; border-radius: 9px; object-fit: cover; background: #fff; border: 1px solid #e5e7eb; flex-shrink: 0; }
+.aloj-cal-logo-empty { display: inline-block; background: #e5e7eb; }
+.aloj-cal-main { flex: 1; min-width: 0; }
+.aloj-cal-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: #111827; min-width: 0; }
+.aloj-cal-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aloj-cal-channel-logo { width: 18px; height: 18px; object-fit: contain; background: #fff; border-radius: 50%; padding: 1px; border: 1px solid #e5e7eb; flex-shrink: 0; }
+.aloj-cal-url { color: #6b7280; font-size: 0.75em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+.aloj-cal-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.aloj-cal-env { font-size: 0.72em; color: #6b7280; background: #eef2f7; border-radius: 999px; padding: 3px 7px; }
+.aloj-cal-empty { color: #6b7280; font-size: 0.85em; padding: 10px; background: #f9fafb; border-radius: 10px; }
+.aloj-cal-source { font-size: 0.72em !important; color: #64748b; background: #eef2f7; border-radius: 999px; padding: 1px 7px; flex-shrink: 0; }
+/* Editor de calendario integrado en la ventana del alojamiento. */
+.aloj-cal-editor { margin-top: 14px; border: 1.5px solid #dbe3ee; background: #f8fafc; border-radius: 12px; padding: 14px; }
+.aloj-cal-editor h5 { margin: 0 0 4px; font-size: 1em; }
+.cal-pertenece { margin: 0 0 10px; font-size: 0.88em; color: #475569; }
+#alojamiento-modal .modal-content { max-height: 92vh; overflow-y: auto; }
+
+@media (max-width: 600px) {
+    .day-cell.multi-band .pill { height: 12px; font-size: 8px; }
+    .day-cell.multi-band .pill.grande { height: 18px; }
+    .day-cell.multi-band .pill.grande .pill-logo { width: 24px; height: 24px; }
+    .day-cell.multi-band .pill.grande .pill-canal-logo { width: 12px; height: 12px; margin-right: 4px; }
+    .day-cell.multi-band .pill img {
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+        background: #fff;
+    }
+    .aloj-cal-row { align-items: flex-start; flex-wrap: wrap; }
+    .aloj-cal-actions { width: 100%; justify-content: flex-end; }
+}
