@@ -1,7 +1,7 @@
 ## [3.13.0] - 2026-12-19
 ### Added
 - **Precio bruto y comisión (%) en reservas:** el modal de crear/editar reserva mantiene **Precio (CLP)** (neto) y agrega **Valor Bruto (CLP)** y **Comisión (%)**. Precio y Valor Bruto se tipean manualmente y **no se recalculan entre sí** (hay otros cobros intermedios).
-- La **Comisión (%)** se calcula automáticamente cuando hay Precio y Valor Bruto: `(Bruto − Precio) / Bruto × 100`, igual para Booking y Airbnb. Si faltan valores, se muestra la comisión por defecto editable del canal: **Booking 15%** y **Airbnb 15,5%**; en canales desconocidos parte vacía.
+- La **Comisión (%)** se calcula automáticamente cuando hay Precio y Valor Bruto: `(Bruto − Precio) / Bruto × 100`, igual para Booking y Airbnb. Al lado del porcentaje se muestra entre paréntesis el monto de la comisión en CLP, por ejemplo `($23.456)`, calculado como `Bruto × comisión(%) / 100`. Si faltan valores, se muestra la comisión por defecto editable del canal: **Booking 15%** y **Airbnb 15,5%**; en canales desconocidos parte vacía.
 - `precio_bruto` y `comision_porcentaje` se guardan como atributos **opcionales** en MongoDB. Las reservas existentes sin ellos siguen funcionando y las demás pantallas continúan mostrando solo `precio`.
 
 ## [3.12.0] - 2026-12-14

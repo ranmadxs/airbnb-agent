@@ -3699,6 +3699,25 @@ header {
     border-color: var(--airbnb-red);
 }
 
+.comision-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.comision-input-wrap input[type="number"] {
+    flex: 1;
+    min-width: 0;
+}
+
+.comision-monto {
+    flex-shrink: 0;
+    font-size: 0.88em;
+    font-weight: 600;
+    color: #6b7280;
+    white-space: nowrap;
+}
+
 .url-group {
     display: flex;
     gap: 8px;

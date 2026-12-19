@@ -767,7 +767,10 @@
                     </div>
                     <div class="form-group half">
                         <label>🏦 Comisión (%)</label>
-                        <input type="number" id="reserva-comision" name="comision_porcentaje" min="0" max="100" step="0.01" placeholder="Ej: 15">
+                        <div class="comision-input-wrap">
+                            <input type="number" id="reserva-comision" name="comision_porcentaje" min="0" max="100" step="0.01" placeholder="Ej: 15">
+                            <span id="reserva-comision-monto" class="comision-monto" aria-live="polite"></span>
+                        </div>
                     </div>
                 </div>
 
@@ -2885,11 +2888,21 @@
                 ? '' : valor;
         }
 
+        function actualizarMontoComisionReserva() {
+            const span = document.getElementById('reserva-comision-monto');
+            if (!span) return;
+            const bruto = valorNumericoReserva('reserva-precio-bruto');
+            const comision = valorNumericoReserva('reserva-comision');
+            const monto = calcularMontoComision(bruto, comision);
+            span.textContent = monto === null ? '' : `(${formatearCLP(monto)})`;
+        }
+
         function actualizarComisionDesdeMontos() {
             const precio = valorNumericoReserva('reserva-precio');
             const bruto = valorNumericoReserva('reserva-precio-bruto');
             const pct = calcularComisionPorcentaje(bruto, precio);
             if (pct !== null) setValorReserva('reserva-comision', pct);
+            actualizarMontoComisionReserva();
         }
 
         function sugerirComisionReserva(source) {
@@ -2902,10 +2915,11 @@
             const pct = calcularComisionPorcentaje(bruto, precio);
             if (pct !== null) {
                 setValorReserva('reserva-comision', pct);
-                return;
+            } else {
+                const defecto = comisionPorCanal(source);
+                input.value = defecto !== null ? defecto : '';
             }
-            const defecto = comisionPorCanal(source);
-            input.value = defecto !== null ? defecto : '';
+            actualizarMontoComisionReserva();
         }
 
         function populateModalForm(data) {
@@ -2975,6 +2989,7 @@
                 if (defecto !== null) comisionValor = defecto;
             }
             setValorReserva('reserva-comision', comisionValor);
+            actualizarMontoComisionReserva();
             actualizarLinkPagoTinaja();
         }
 
@@ -3121,6 +3136,7 @@
             setCanalEnModal('');
             setValorReserva('reserva-comision', '');
             setValorReserva('reserva-precio-bruto', '');
+            actualizarMontoComisionReserva();
 
             try {
                 const res = await fetch(`/api/reserva/por-fecha/${fecha}`, { credentials: 'include' });
@@ -3266,6 +3282,8 @@
             'input', actualizarComisionDesdeMontos);
         document.getElementById('reserva-precio-bruto')?.addEventListener(
             'input', actualizarComisionDesdeMontos);
+        document.getElementById('reserva-comision')?.addEventListener(
+            'input', actualizarMontoComisionReserva);
 
         // Auto-extraer código de reserva al pegar URL (Airbnb ?code= o último segmento)
         document.getElementById('reserva-url').addEventListener('input', function() {

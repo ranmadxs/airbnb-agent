@@ -28,3 +28,18 @@ function calcularComisionPorcentaje(bruto, precio) {
     if (b === null || p === null || b <= 0 || p < 0 || p > b) return null;
     return Math.round(((b - p) / b) * 10000) / 100;
 }
+
+function calcularMontoComision(bruto, comision) {
+    const b = _numeroValido(bruto);
+    const c = _numeroValido(comision);
+    if (b === null || c === null || b <= 0 || c < 0 || c > 100) return null;
+    return Math.round((b * c) / 100);
+}
+
+function formatearCLP(monto) {
+    const numero = Math.round(Number(monto));
+    if (!Number.isFinite(numero)) return '';
+    const signo = numero < 0 ? '-' : '';
+    const entero = Math.abs(numero).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return signo + '$' + entero;
+}

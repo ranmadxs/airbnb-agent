@@ -70,6 +70,14 @@ const out = {
   netoMayor: calcularComisionPorcentaje(100000, 120000),
   vacia: calcularComisionPorcentaje(100000, ''),
   sinBruto: calcularComisionPorcentaje(null, 100000),
+  monto: calcularMontoComision(156375, 15),
+  montoAirbnb: calcularMontoComision(118343, 15.5),
+  montoCero: calcularMontoComision(100000, 0),
+  montoSinBruto: calcularMontoComision(null, 15),
+  montoInvalido: calcularMontoComision(100000, 150),
+  fmt1: formatearCLP(23456),
+  fmt2: formatearCLP(1000000),
+  fmt3: formatearCLP(0),
 };
 console.log(JSON.stringify(out));
 """
@@ -91,6 +99,14 @@ console.log(JSON.stringify(out));
         assert out["netoMayor"] is None
         assert out["vacia"] is None
         assert out["sinBruto"] is None
+        assert out["monto"] == 23456
+        assert out["montoAirbnb"] == 18343
+        assert out["montoCero"] == 0
+        assert out["montoSinBruto"] is None
+        assert out["montoInvalido"] is None
+        assert out["fmt1"] == "$23.456"
+        assert out["fmt2"] == "$1.000.000"
+        assert out["fmt3"] == "$0"
 
 
 class TestBackendPrecioBrutoComision:
@@ -190,7 +206,9 @@ class TestModalPrecioBrutoComision:
         assert "js/reserva_precio.js" in html
         assert "precio_bruto" in html
         assert "comision_porcentaje" in html
+        assert 'id="reserva-comision-monto"' in html
         assert "actualizarComisionDesdeMontos" in html
+        assert "actualizarMontoComisionReserva" in html
         assert "recalcularReservaPorPrecio" not in html
         assert "recalcularReservaPorBruto" not in html
         assert "sugerirComisionReserva" in html
