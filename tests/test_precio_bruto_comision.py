@@ -183,6 +183,8 @@ class TestModalPrecioBrutoComision:
         html = TEMPLATE_CALENDAR.read_text(encoding="utf-8")
         assert 'id="reserva-precio-bruto"' in html
         assert 'id="reserva-comision"' in html
+        assert html.index('id="reserva-precio-bruto"') < html.index('id="reserva-precio"')
+        assert html.index('id="reserva-comision"') < html.index('id="reserva-precio"')
         assert "Valor Bruto" in html
         assert "Comisión (%)" in html
         assert "js/reserva_precio.js" in html
