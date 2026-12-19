@@ -1,3 +1,9 @@
+## [3.13.0] - 2026-12-19
+### Added
+- **Precio bruto y comisión (%) en reservas:** el modal de crear/editar reserva mantiene **Precio (CLP)** (neto) y agrega **Valor Bruto (CLP)** y **Comisión (%)**. Fórmula: `Precio = Bruto × (1 − comisión/100)`; con Precio 100.000 y comisión 15% el Bruto es 117.647.
+- Comisión por defecto según el canal: **Booking 15%** y **Airbnb 15,5%**, editable. Al escribir el Precio se recalcula el Bruto y viceversa; al cambiar la comisión se recalcula el monto que no fue el último editado. En canales desconocidos la comisión parte vacía.
+- `precio_bruto` y `comision_porcentaje` se guardan como atributos **opcionales** en MongoDB. Las reservas existentes sin ellos siguen funcionando y las demás pantallas continúan mostrando solo `precio`.
+
 ## [3.12.0] - 2026-12-14
 ### Added
 - **Alojamientos**: una propiedad puede agrupar varios calendarios/canales (por ejemplo **Santiago Magno** = Airbnb + Booking). Se agregan la colección `alojamientos`, `alojamiento_id` en calendarios/reservas/días y endpoints CRUD (`/api/alojamientos`).

@@ -742,6 +742,11 @@ class DatabaseService:
                 "user_origin": audit.get("user_origin", "admin"),
                 "user_agent": audit.get("user_agent", "admin")
             }
+            # Atributos opcionales de precio bruto/comisión (MongoDB).
+            if datos.get('precio_bruto') is not None:
+                doc["precio_bruto"] = datos.get('precio_bruto')
+            if datos.get('comision_porcentaje') is not None:
+                doc["comision_porcentaje"] = datos.get('comision_porcentaje')
             # calendario_id: se setea en creación (None si no se eligió).
             # En edición se permite SOLO la primera asignación (legacy sin
             # calendario): con calendario ya seteado se preserva el original.

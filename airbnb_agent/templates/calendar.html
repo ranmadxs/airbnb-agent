@@ -764,6 +764,17 @@
                     <label>💰 Precio (CLP)</label>
                     <input type="number" id="reserva-precio" name="precio" min="0" placeholder="Ej: 150000" inputmode="numeric">
                 </div>
+
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label>💵 Valor Bruto (CLP)</label>
+                        <input type="number" id="reserva-precio-bruto" name="precio_bruto" min="0" placeholder="Ej: 117647" inputmode="numeric">
+                    </div>
+                    <div class="form-group half">
+                        <label>🏦 Comisión (%)</label>
+                        <input type="number" id="reserva-comision" name="comision_porcentaje" min="0" max="99.9" step="0.1" placeholder="Ej: 15">
+                    </div>
+                </div>
                 
                 <div class="form-row">
                     <div class="form-group half">
@@ -1314,6 +1325,7 @@
         </div>
     </div>
 
+    <script src="{{ url_for('static', filename='js/reserva_precio.js') }}"></script>
     <script>
         // Base para resolver rutas estáticas en el cliente (ej. imágenes por calendario).
         const STATIC_BASE = "{{ url_for('static', filename='') }}".replace(/\/$/, '');
@@ -2857,6 +2869,60 @@
             actualizarExtraConceptoUI();
         }
         
+        // v3.13.0: Precio neto, valor bruto y comisión (%) en el modal.
+        // Precio = Bruto * (1 - comisión/100); comisiones por canal en
+        // static/js/reserva_precio.js (Booking 15 / Airbnb 15,5).
+        let ultimoMontoEditadoReserva = '';
+
+        function valorNumericoReserva(id) {
+            const raw = (document.getElementById(id).value || '').trim();
+            if (raw === '') return null;
+            const n = Number(raw);
+            return Number.isFinite(n) ? n : null;
+        }
+
+        function setValorReserva(id, valor) {
+            document.getElementById(id).value = (valor === null || valor === undefined)
+                ? '' : valor;
+        }
+
+        function recalcularReservaPorPrecio() {
+            const precio = valorNumericoReserva('reserva-precio');
+            const comision = valorNumericoReserva('reserva-comision');
+            const bruto = calcularBruto(precio, comision);
+            if (bruto !== null) setValorReserva('reserva-precio-bruto', bruto);
+        }
+
+        function recalcularReservaPorBruto() {
+            const bruto = valorNumericoReserva('reserva-precio-bruto');
+            const comision = valorNumericoReserva('reserva-comision');
+            const precio = calcularPrecio(bruto, comision);
+            if (precio !== null) setValorReserva('reserva-precio', precio);
+        }
+
+        function recalcularReservaPorComision() {
+            if (ultimoMontoEditadoReserva === 'bruto') {
+                recalcularReservaPorBruto();
+            } else if (ultimoMontoEditadoReserva === 'precio') {
+                recalcularReservaPorPrecio();
+            } else if ((valorNumericoReserva('reserva-precio') || 0) > 0) {
+                recalcularReservaPorPrecio();
+            } else if ((valorNumericoReserva('reserva-precio-bruto') || 0) > 0) {
+                recalcularReservaPorBruto();
+            }
+        }
+
+        function sugerirComisionReserva(source) {
+            const input = document.getElementById('reserva-comision');
+            if (!input) return;
+            const defecto = comisionPorCanal(source);
+            input.value = defecto !== null ? defecto : '';
+            if ((valorNumericoReserva('reserva-precio') || 0) > 0
+                || (valorNumericoReserva('reserva-precio-bruto') || 0) > 0) {
+                recalcularReservaPorComision();
+            }
+        }
+
         function populateModalForm(data) {
             document.getElementById('reserva-id').value = data.id;
             document.getElementById('reserva-start').value = data.event_start;
@@ -2896,8 +2962,36 @@
             // Canal del modal: el del evento; si es manual (admin), el de su calendario.
             const calDelEvento = calendariosDisponibles.find(
                 c => c.calendario_id === (data.calendario_id || '')) || {};
-            setCanalEnModal(channelLogoUrl(data.source) ? (data.source || '')
-                : (calDelEvento.source || data.source || ''));
+            const canalFuente = channelLogoUrl(data.source) ? (data.source || '')
+                : (calDelEvento.source || data.source || '');
+            setCanalEnModal(canalFuente);
+            // Precio bruto/comisión: usar guardados; si faltan, comisión por
+            // defecto del canal y bruto calculado desde el Precio existente.
+            const precioGuardado = Number(data.precio) || 0;
+            const comisionGuardada = data.comision_porcentaje;
+            const brutoGuardado = data.precio_bruto;
+            let comisionValor = '';
+            if (comisionGuardada !== null && comisionGuardada !== undefined
+                && comisionGuardada !== '') {
+                comisionValor = comisionGuardada;
+            } else if (brutoGuardado !== null && brutoGuardado !== undefined
+                && brutoGuardado !== '' && precioGuardado > 0) {
+                comisionValor = calcularComisionPorcentaje(brutoGuardado, precioGuardado) ?? '';
+            } else {
+                const defecto = comisionPorCanal(canalFuente);
+                if (defecto !== null) comisionValor = defecto;
+            }
+            setValorReserva('reserva-comision', comisionValor);
+            if (brutoGuardado !== null && brutoGuardado !== undefined
+                && brutoGuardado !== '') {
+                setValorReserva('reserva-precio-bruto', brutoGuardado);
+            } else {
+                setValorReserva(
+                    'reserva-precio-bruto',
+                    calcularBruto(precioGuardado, comisionValor)
+                );
+            }
+            ultimoMontoEditadoReserva = 'precio';
             actualizarLinkPagoTinaja();
         }
 
@@ -2996,8 +3090,15 @@
                     : 'Sin asignar — elegí una propiedad si querés asociarla.';
             }
 
-            // Al cambiar, refrescar hidden + logo + hint en vivo.
-            select.onchange = () => setCalendarioInModal(select.value, false);
+            // Al cambiar, refrescar hidden + logo + hint en vivo, y la
+            // comisión por defecto del canal elegido.
+            select.onchange = () => {
+                setCalendarioInModal(select.value, false);
+                const calSel = calendariosDisponibles.find(
+                    c => c.calendario_id === select.value) || {};
+                setCanalEnModal(calSel.source || '');
+                sugerirComisionReserva(calSel.source || '');
+            };
         }
         
         async function abrirModalReserva(fecha) {
@@ -3035,6 +3136,9 @@
             // Dropdown EDITABLE para nueva reserva (sin valor preseleccionado).
             setCalendarioInModal('', /*readonly=*/false);
             setCanalEnModal('');
+            ultimoMontoEditadoReserva = '';
+            setValorReserva('reserva-comision', '');
+            setValorReserva('reserva-precio-bruto', '');
 
             try {
                 const res = await fetch(`/api/reserva/por-fecha/${fecha}`, { credentials: 'include' });
@@ -3174,6 +3278,16 @@
         document.getElementById('reserva-codigo')?.addEventListener('input', actualizarLinkPagoTinaja);
         document.getElementById('reserva-extra-concepto-tipo')?.addEventListener('change', actualizarExtraConceptoUI);
         document.getElementById('reserva-extra-concepto-otro')?.addEventListener('input', actualizarExtraConceptoUI);
+        // Precio neto ↔ valor bruto usando la comisión (%) editable.
+        document.getElementById('reserva-precio')?.addEventListener('input', () => {
+            ultimoMontoEditadoReserva = 'precio';
+            recalcularReservaPorPrecio();
+        });
+        document.getElementById('reserva-precio-bruto')?.addEventListener('input', () => {
+            ultimoMontoEditadoReserva = 'bruto';
+            recalcularReservaPorBruto();
+        });
+        document.getElementById('reserva-comision')?.addEventListener('input', recalcularReservaPorComision);
 
         // Auto-extraer código de reserva al pegar URL (Airbnb ?code= o último segmento)
         document.getElementById('reserva-url').addEventListener('input', function() {
@@ -3576,6 +3690,9 @@
                 return;
             }
             
+            const precio = parseInt(document.getElementById('reserva-precio').value) || 0;
+            const precioBruto = valorNumericoReserva('reserva-precio-bruto');
+            const comisionPct = valorNumericoReserva('reserva-comision');
             const data = {
                 id: document.getElementById('reserva-id').value,
                 event_start: document.getElementById('reserva-start').value,
@@ -3592,7 +3709,7 @@
                 ninos: parseInt(document.getElementById('reserva-ninos').value) || 0,
                 mascotas: parseInt(document.getElementById('reserva-mascotas').value) || 0,
                 notas: document.getElementById('reserva-notas').value,
-                precio: parseInt(document.getElementById('reserva-precio').value) || 0,
+                precio: precio,
                 extra_concepto_tipo: tipoExtra,
                 extra_concepto: extraConceptoActual(),
                 extra_valor: tipoExtra === 'ninguno'
@@ -3608,6 +3725,11 @@
                     ? (document.getElementById('reserva-calendario-id').value || '')
                     : (document.getElementById('reserva-calendario').value || '')
             };
+            // Atributos opcionales: se envían si hay precio/bruto ingresado.
+            if (precio > 0 || precioBruto !== null) {
+                if (precioBruto !== null) data.precio_bruto = precioBruto;
+                if (comisionPct !== null) data.comision_porcentaje = comisionPct;
+            }
             
             try {
                 const res = await fetch('/api/reserva/guardar', {
