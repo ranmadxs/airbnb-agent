@@ -51,7 +51,7 @@ def _datos_base(**overrides):
 
 
 class TestCalculosPrecio:
-    def test_comision_por_canal_y_formulas(self):
+    def test_comision_por_canal_y_calculo_desde_neto_bruto(self):
         if not JS_PRECIO.exists():
             pytest.fail("Falta airbnb_agent/static/js/reserva_precio.js")
         if shutil.which("node") is None:
@@ -62,14 +62,14 @@ const out = {
   booking: comisionPorCanal('booking'),
   airbnb: comisionPorCanal('airbnb'),
   admin: comisionPorCanal('admin'),
-  bruto15: calcularBruto(100000, 15),
-  precio15: calcularPrecio(100000, 15),
-  ida15: calcularPrecio(117647, 15),
-  bruto155: calcularBruto(100000, 15.5),
-  precio155: calcularPrecio(100000, 15.5),
-  comisionDerivada: calcularComisionPorcentaje(117647, 100000),
-  invalida: calcularBruto(100000, 100),
-  vacia: calcularPrecio(100000, ''),
+  comision15: calcularComisionPorcentaje(117647, 100000),
+  comision155: calcularComisionPorcentaje(118343, 100000),
+  comisionOtro: calcularComisionPorcentaje(200000, 150000),
+  comisionCero: calcularComisionPorcentaje(100000, 100000),
+  invalida: calcularComisionPorcentaje(0, 100000),
+  netoMayor: calcularComisionPorcentaje(100000, 120000),
+  vacia: calcularComisionPorcentaje(100000, ''),
+  sinBruto: calcularComisionPorcentaje(null, 100000),
 };
 console.log(JSON.stringify(out));
 """
@@ -83,14 +83,14 @@ console.log(JSON.stringify(out));
         assert out["booking"] == 15
         assert out["airbnb"] == 15.5
         assert out["admin"] is None
-        assert out["bruto15"] == 117647
-        assert out["precio15"] == 85000
-        assert out["ida15"] == 100000
-        assert out["bruto155"] == 118343
-        assert out["precio155"] == 84500
-        assert out["comisionDerivada"] == 15
+        assert out["comision15"] == 15
+        assert out["comision155"] == 15.5
+        assert out["comisionOtro"] == 25
+        assert out["comisionCero"] == 0
         assert out["invalida"] is None
+        assert out["netoMayor"] is None
         assert out["vacia"] is None
+        assert out["sinBruto"] is None
 
 
 class TestBackendPrecioBrutoComision:
@@ -190,7 +190,7 @@ class TestModalPrecioBrutoComision:
         assert "js/reserva_precio.js" in html
         assert "precio_bruto" in html
         assert "comision_porcentaje" in html
-        assert "recalcularReservaPorPrecio" in html
-        assert "recalcularReservaPorBruto" in html
-        assert "recalcularReservaPorComision" in html
+        assert "actualizarComisionDesdeMontos" in html
+        assert "recalcularReservaPorPrecio" not in html
+        assert "recalcularReservaPorBruto" not in html
         assert "sugerirComisionReserva" in html

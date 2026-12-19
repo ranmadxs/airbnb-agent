@@ -1,10 +1,10 @@
 /**
- * Cálculos de precio neto, valor bruto y comisión (%) para reservas.
+ * Cálculo de comisión (%) a partir del precio neto y el valor bruto.
  *
- * Precio = Bruto * (1 - comisión/100)
- * Bruto  = Precio / (1 - comisión/100)
+ * Comisión (%) = (Bruto - Precio) / Bruto * 100
  *
- * Comisiones por defecto: Booking 15%, Airbnb 15,5%.
+ * Precio y Bruto son independientes: ambos se ingresan manualmente.
+ * Comisiones por defecto del canal: Booking 15%, Airbnb 15,5%.
  */
 const COMISION_POR_CANAL = { booking: 15, airbnb: 15.5 };
 
@@ -15,30 +15,16 @@ function comisionPorCanal(source) {
         : null;
 }
 
-function _comisionValida(comision) {
-    if (comision === null || comision === undefined || comision === '') return null;
-    const c = Number(comision);
-    if (!Number.isFinite(c) || c < 0 || c >= 100) return null;
-    return c;
-}
-
-function calcularBruto(precio, comision) {
-    const c = _comisionValida(comision);
-    const p = Number(precio);
-    if (c === null || !Number.isFinite(p) || p <= 0) return null;
-    return Math.round(p / (1 - c / 100));
-}
-
-function calcularPrecio(bruto, comision) {
-    const c = _comisionValida(comision);
-    const b = Number(bruto);
-    if (c === null || !Number.isFinite(b) || b <= 0) return null;
-    return Math.round(b * (1 - c / 100));
+function _numeroValido(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
+    const numero = Number(value);
+    return Number.isFinite(numero) ? numero : null;
 }
 
 function calcularComisionPorcentaje(bruto, precio) {
-    const b = Number(bruto);
-    const p = Number(precio);
-    if (!Number.isFinite(b) || !Number.isFinite(p) || b <= 0 || p < 0) return null;
+    const b = _numeroValido(bruto);
+    const p = _numeroValido(precio);
+    if (b === null || p === null || b <= 0 || p < 0 || p > b) return null;
     return Math.round(((b - p) / b) * 10000) / 100;
 }

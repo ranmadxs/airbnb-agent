@@ -767,7 +767,7 @@
                     </div>
                     <div class="form-group half">
                         <label>🏦 Comisión (%)</label>
-                        <input type="number" id="reserva-comision" name="comision_porcentaje" min="0" max="99.9" step="0.1" placeholder="Ej: 15">
+                        <input type="number" id="reserva-comision" name="comision_porcentaje" min="0" max="100" step="0.01" placeholder="Ej: 15">
                     </div>
                 </div>
 
@@ -2869,11 +2869,10 @@
             actualizarExtraConceptoUI();
         }
         
-        // v3.13.0: Precio neto, valor bruto y comisión (%) en el modal.
-        // Precio = Bruto * (1 - comisión/100); comisiones por canal en
-        // static/js/reserva_precio.js (Booking 15 / Airbnb 15,5).
-        let ultimoMontoEditadoReserva = '';
-
+        // v3.13.0: Precio neto y Valor Bruto se tipean manualmente (no se
+        // recalculan entre sí). La Comisión (%) se calcula solo cuando hay
+        // ambos: (Bruto - Precio) / Bruto * 100. Comisiones por defecto del
+        // canal en static/js/reserva_precio.js (Booking 15 / Airbnb 15,5).
         function valorNumericoReserva(id) {
             const raw = (document.getElementById(id).value || '').trim();
             if (raw === '') return null;
@@ -2886,41 +2885,27 @@
                 ? '' : valor;
         }
 
-        function recalcularReservaPorPrecio() {
+        function actualizarComisionDesdeMontos() {
             const precio = valorNumericoReserva('reserva-precio');
-            const comision = valorNumericoReserva('reserva-comision');
-            const bruto = calcularBruto(precio, comision);
-            if (bruto !== null) setValorReserva('reserva-precio-bruto', bruto);
-        }
-
-        function recalcularReservaPorBruto() {
             const bruto = valorNumericoReserva('reserva-precio-bruto');
-            const comision = valorNumericoReserva('reserva-comision');
-            const precio = calcularPrecio(bruto, comision);
-            if (precio !== null) setValorReserva('reserva-precio', precio);
-        }
-
-        function recalcularReservaPorComision() {
-            if (ultimoMontoEditadoReserva === 'bruto') {
-                recalcularReservaPorBruto();
-            } else if (ultimoMontoEditadoReserva === 'precio') {
-                recalcularReservaPorPrecio();
-            } else if ((valorNumericoReserva('reserva-precio') || 0) > 0) {
-                recalcularReservaPorPrecio();
-            } else if ((valorNumericoReserva('reserva-precio-bruto') || 0) > 0) {
-                recalcularReservaPorBruto();
-            }
+            const pct = calcularComisionPorcentaje(bruto, precio);
+            if (pct !== null) setValorReserva('reserva-comision', pct);
         }
 
         function sugerirComisionReserva(source) {
             const input = document.getElementById('reserva-comision');
             if (!input) return;
+            // Si ya hay Precio y Bruto, manda el cálculo sobre ambos (igual
+            // para cualquier canal). Si faltan, se usa el default del canal.
+            const precio = valorNumericoReserva('reserva-precio');
+            const bruto = valorNumericoReserva('reserva-precio-bruto');
+            const pct = calcularComisionPorcentaje(bruto, precio);
+            if (pct !== null) {
+                setValorReserva('reserva-comision', pct);
+                return;
+            }
             const defecto = comisionPorCanal(source);
             input.value = defecto !== null ? defecto : '';
-            if ((valorNumericoReserva('reserva-precio') || 0) > 0
-                || (valorNumericoReserva('reserva-precio-bruto') || 0) > 0) {
-                recalcularReservaPorComision();
-            }
         }
 
         function populateModalForm(data) {
@@ -2965,33 +2950,31 @@
             const canalFuente = channelLogoUrl(data.source) ? (data.source || '')
                 : (calDelEvento.source || data.source || '');
             setCanalEnModal(canalFuente);
-            // Precio bruto/comisión: usar guardados; si faltan, comisión por
-            // defecto del canal y bruto calculado desde el Precio existente.
+            // Precio bruto/comisión: usar guardados. Si hay Precio y Bruto,
+            // la comisión se calcula desde ambos; si faltan, se usa la
+            // comisión guardada o la por defecto del canal. Bruto nunca se
+            // deriva automáticamente desde Precio.
             const precioGuardado = Number(data.precio) || 0;
-            const comisionGuardada = data.comision_porcentaje;
             const brutoGuardado = data.precio_bruto;
+            const comisionGuardada = data.comision_porcentaje;
+            const tieneBrutoGuardado = brutoGuardado !== null
+                && brutoGuardado !== undefined && brutoGuardado !== '';
+            setValorReserva(
+                'reserva-precio-bruto',
+                tieneBrutoGuardado ? brutoGuardado : ''
+            );
             let comisionValor = '';
-            if (comisionGuardada !== null && comisionGuardada !== undefined
+            if (precioGuardado > 0 && tieneBrutoGuardado) {
+                comisionValor = calcularComisionPorcentaje(
+                    brutoGuardado, precioGuardado) ?? '';
+            } else if (comisionGuardada !== null && comisionGuardada !== undefined
                 && comisionGuardada !== '') {
                 comisionValor = comisionGuardada;
-            } else if (brutoGuardado !== null && brutoGuardado !== undefined
-                && brutoGuardado !== '' && precioGuardado > 0) {
-                comisionValor = calcularComisionPorcentaje(brutoGuardado, precioGuardado) ?? '';
             } else {
                 const defecto = comisionPorCanal(canalFuente);
                 if (defecto !== null) comisionValor = defecto;
             }
             setValorReserva('reserva-comision', comisionValor);
-            if (brutoGuardado !== null && brutoGuardado !== undefined
-                && brutoGuardado !== '') {
-                setValorReserva('reserva-precio-bruto', brutoGuardado);
-            } else {
-                setValorReserva(
-                    'reserva-precio-bruto',
-                    calcularBruto(precioGuardado, comisionValor)
-                );
-            }
-            ultimoMontoEditadoReserva = 'precio';
             actualizarLinkPagoTinaja();
         }
 
@@ -3136,7 +3119,6 @@
             // Dropdown EDITABLE para nueva reserva (sin valor preseleccionado).
             setCalendarioInModal('', /*readonly=*/false);
             setCanalEnModal('');
-            ultimoMontoEditadoReserva = '';
             setValorReserva('reserva-comision', '');
             setValorReserva('reserva-precio-bruto', '');
 
@@ -3278,16 +3260,12 @@
         document.getElementById('reserva-codigo')?.addEventListener('input', actualizarLinkPagoTinaja);
         document.getElementById('reserva-extra-concepto-tipo')?.addEventListener('change', actualizarExtraConceptoUI);
         document.getElementById('reserva-extra-concepto-otro')?.addEventListener('input', actualizarExtraConceptoUI);
-        // Precio neto ↔ valor bruto usando la comisión (%) editable.
-        document.getElementById('reserva-precio')?.addEventListener('input', () => {
-            ultimoMontoEditadoReserva = 'precio';
-            recalcularReservaPorPrecio();
-        });
-        document.getElementById('reserva-precio-bruto')?.addEventListener('input', () => {
-            ultimoMontoEditadoReserva = 'bruto';
-            recalcularReservaPorBruto();
-        });
-        document.getElementById('reserva-comision')?.addEventListener('input', recalcularReservaPorComision);
+        // Precio y Valor Bruto se tipean manualmente y no se modifican entre
+        // sí; solo se recalcula la Comisión (%) cuando ambos tienen valor.
+        document.getElementById('reserva-precio')?.addEventListener(
+            'input', actualizarComisionDesdeMontos);
+        document.getElementById('reserva-precio-bruto')?.addEventListener(
+            'input', actualizarComisionDesdeMontos);
 
         // Auto-extraer código de reserva al pegar URL (Airbnb ?code= o último segmento)
         document.getElementById('reserva-url').addEventListener('input', function() {
