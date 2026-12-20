@@ -183,7 +183,10 @@ class DatabaseService:
         - source y calendario_id se leen del evento entrante (taggeados por airbnb_calendar.py).
         - Cache stale se marca y elimina por (source, calendario_id).
         - Reservas readonly=True nunca se tocan (dentro de su calendario).
-        - Datos históricos (< hoy) no se modifican.
+        - Reservas con checkout hoy o anterior están finalizadas: no se borran
+          aunque iCal deje de exportarlas (Booking las quita el día de checkout).
+        - Si cambian las fechas de una reserva existente, se actualiza el mismo
+          documento conservando huésped/precio/notas manuales.
         - NUNCA ejecutar con lista vacía: podría marcar todo como stale.
         """
         from pymongo import UpdateOne
@@ -207,34 +210,15 @@ class DatabaseService:
         print(f"🔄 Sync multi-source: sources={sources_in_sync} eventos={len(eventos)}")
 
         # 1. Obtener eventos actuales de iCal (claves (source, calendario_id, start, end))
+        #    Solo noches futuras (checkout > hoy): un checkout hoy ya está finalizado.
         eventos_ical_keys = set()
         for event in eventos:
-            if event["end"] >= hoy:
+            if event["end"] > hoy:
                 src = event.get("source", "airbnb")
                 cid = event.get("calendario_id", "default")
                 eventos_ical_keys.add((src, cid, event["start"], event["end"]))
 
-        # 2. Marcar eventos futuros como cache_<source> por (source, calendario_id).
-        # 3.5.1: si 2 propiedades comparten source (2 airbnb), no pisarse entre sí;
-        # si un calendario falla (no viene en el sync), no marcarlo como stale.
-        #    (NO tocar readonly=True ni pares que no están en este sync)
-        for src, cid_marca in sorted(pares_in_sync):
-            try:
-                result = self.reservas.update_many(
-                    {
-                        "event_end": {"$gte": hoy},
-                        "source": src,
-                        "calendario_id": cid_marca,
-                        "readonly": {"$ne": True}
-                    },
-                    {"$set": {"source": f"cache_{src}"}}
-                )
-                if result.modified_count:
-                    print(f"   ↳ {result.modified_count} eventos {src}/{cid_marca} marcados como cache_{src}")
-            except Exception as e:
-                print(f"❌ Error marcando cache {src}: {e}")
-
-        # 3. Obtener reservas protegidas (readonly=True) para no sobrescribirlas.
+        # 2. Obtener reservas protegidas (readonly=True) para no sobrescribirlas.
         # 3.5.1: scope por calendario_id — una protegida de paraiso no bloquea
         # a santiago (paralelas legítimas). Solo bloquea su mismo calendario.
         reservas_protegidas_rangos = []
@@ -276,9 +260,12 @@ class DatabaseService:
         # 4. Preparar bulk para eventos de iCal (solo futuros, no protegidos)
         eventos_ops = []
         eventos_unicos = {}
+        ids_emparejados = set()
+        rangos_fechas_cambiadas = []
 
         for event in eventos:
-            if event["end"] < hoy:
+            # Checkout hoy o anterior = estadía finalizada: no la toca el sync.
+            if event["end"] <= hoy:
                 continue
 
             src = event.get("source", "airbnb")
@@ -311,38 +298,149 @@ class DatabaseService:
                     print(f"⚠️ Duplicado por código {codigo_ev}, omitiendo iCal (ya existe manual)")
                     continue
 
-            if event_key not in eventos_unicos:
-                summary_ical = event.get("summary", "")
-                # El parser iCal decide con el flag del calendario si un
-                # CLOSED de Booking es reserva o bloqueo. Si no viene el dato
-                # (compatibilidad), se mantiene la heurística histórica.
-                if "es_reserva" in event:
-                    es_reserva = bool(event.get("es_reserva"))
-                else:
-                    es_reserva = bool(event.get("reservation_url")) or "reserved" in summary_ical.lower()
-                estado = "reservado" if es_reserva else "bloqueado"
-                alojamiento_id = (event.get("alojamiento_id")
-                                  or event.get("calendario_id")
-                                  or None)
-                ical_uid = event.get("ical_uid") or None
+            if event_key in eventos_unicos:
+                continue
 
-                # Descripción basada en source + estado
-                source_label = src.capitalize()  # Airbnb, Booking, ...
-                if estado == "reservado":
-                    summary = f"Reservado por usuarios de {source_label}"
-                else:
-                    summary = f"Bloqueado por propietario en {source_label}"
+            summary_ical = event.get("summary", "")
+            # El parser iCal decide con el flag del calendario si un
+            # CLOSED de Booking es reserva o bloqueo. Si no viene el dato
+            # (compatibilidad), se mantiene la heurística histórica.
+            if "es_reserva" in event:
+                es_reserva = bool(event.get("es_reserva"))
+            else:
+                es_reserva = bool(event.get("reservation_url")) or "reserved" in summary_ical.lower()
+            estado = "reservado" if es_reserva else "bloqueado"
+            alojamiento_id = (event.get("alojamiento_id")
+                              or event.get("calendario_id")
+                              or None)
+            ical_uid = event.get("ical_uid") or None
 
-                eventos_unicos[event_key] = {"event": event, "estado": estado, "source": src, "calendario_id": cid}
+            # Descripción basada en source + estado
+            source_label = src.capitalize()  # Airbnb, Booking, ...
+            if estado == "reservado":
+                summary = f"Reservado por usuarios de {source_label}"
+            else:
+                summary = f"Bloqueado por propietario en {source_label}"
 
-                # Buscar existente por (source, calendario_id, start, end).
-                existente = self.reservas.find_one({
-                    "source": src,
-                    "calendario_id": cid,
-                    "event_start": event["start"],
-                    "event_end": event["end"]
-                })
-                if existente and existente.get("estado") == "reservado":
+            eventos_unicos[event_key] = {"event": event, "estado": estado, "source": src, "calendario_id": cid}
+
+            # 1) Misma reserva con las mismas fechas.
+            existente = self.reservas.find_one({
+                "source": src,
+                "calendario_id": cid,
+                "event_start": event["start"],
+                "event_end": event["end"]
+            })
+            cambio_fechas = False
+            pin_trim_en_curso = False
+
+            # 2) Misma reserva con fechas cambiadas pero mismo ical_uid.
+            if not existente and ical_uid:
+                try:
+                    candidato_uid = self.reservas.find_one({
+                        "source": src,
+                        "calendario_id": cid,
+                        "ical_uid": ical_uid,
+                        "readonly": {"$ne": True},
+                    })
+                except Exception:
+                    candidato_uid = None
+                if candidato_uid:
+                    existente = candidato_uid
+                    cambio_fechas = (
+                        existente.get("event_start") != event["start"]
+                        or existente.get("event_end") != event["end"]
+                    )
+                    pin_trim_en_curso = (
+                        (existente.get("event_start") or "") < hoy
+                        and event["start"] == hoy
+                        and existente.get("event_end") == event["end"]
+                    )
+
+            # 3) Booking cambia el UID al modificar fechas: buscar una única
+            # reserva del mismo calendario que se solape o comparta inicio/fin.
+            if not existente:
+                candidatos = []
+                try:
+                    for d in self.reservas.find({
+                        "source": src,
+                        "calendario_id": cid,
+                        "readonly": {"$ne": True},
+                        "event_end": {"$gt": hoy},
+                    }):
+                        if d.get("_id") in ids_emparejados:
+                            continue
+                        if (src, cid, d.get("event_start"), d.get("event_end")) in eventos_ical_keys:
+                            continue
+                        d_start = d.get("event_start") or ""
+                        d_end = d.get("event_end") or ""
+                        se_solapa = d_start < event["end"] and d_end > event["start"]
+                        comparte_inicio = d_start == event["start"]
+                        comparte_fin = d_end == event["end"]
+                        if se_solapa or comparte_inicio or comparte_fin:
+                            candidatos.append(d)
+                except Exception:
+                    candidatos = []
+                if len(candidatos) == 1:
+                    existente = candidatos[0]
+                    cambio_fechas = True
+                    pin_trim_en_curso = (
+                        (existente.get("event_start") or "") < hoy
+                        and event["start"] == hoy
+                        and existente.get("event_end") == event["end"]
+                    )
+
+            if existente:
+                existente_id = existente.get("_id")
+                if existente_id is not None:
+                    ids_emparejados.add(existente_id)
+
+                if cambio_fechas or pin_trim_en_curso:
+                    # Actualizar la MISMA reserva conservando huésped, precio,
+                    # notas y demás datos manuales.
+                    campos = {
+                        "source": src,
+                        "calendario_id": cid,
+                        "alojamiento_id": alojamiento_id,
+                        "ical_uid": ical_uid or existente.get("ical_uid"),
+                        "reservation_url": event.get("reservation_url") or existente.get("reservation_url"),
+                        "codigo_reserva": event.get("codigo_reserva") or existente.get("codigo_reserva"),
+                        "updated_at": datetime.utcnow(),
+                    }
+                    if not pin_trim_en_curso:
+                        campos.update({
+                            "event_start": event["start"],
+                            "event_end": event["end"],
+                            "days": event.get("days"),
+                        })
+                    if existente.get("estado") != "reservado":
+                        campos.update({
+                            "estado": estado,
+                            "summary": summary,
+                            "user_origin": audit.get("user_origin", "system"),
+                            "user_agent": audit.get("user_agent", "system"),
+                        })
+                    if existente_id is not None:
+                        filtro_actualizar = {"_id": existente_id}
+                    else:
+                        filtro_actualizar = {
+                            "source": src,
+                            "calendario_id": cid,
+                            "event_start": existente.get("event_start"),
+                            "event_end": existente.get("event_end"),
+                        }
+                    eventos_ops.append(UpdateOne(
+                        filtro_actualizar,
+                        {"$set": campos},
+                        upsert=False
+                    ))
+                    if cambio_fechas and not pin_trim_en_curso:
+                        rangos_fechas_cambiadas.append((
+                            existente.get("event_start"),
+                            existente.get("event_end"),
+                            cid,
+                        ))
+                elif existente.get("estado") == "reservado":
                     codigo = event.get("codigo_reserva") or existente.get("codigo_reserva")
                     eventos_ops.append(UpdateOne(
                         {"source": src, "calendario_id": cid, "event_start": event["start"], "event_end": event["end"]},
@@ -379,8 +477,50 @@ class DatabaseService:
                         }, "$setOnInsert": {"created_at": datetime.utcnow()}},
                         upsert=True
                     ))
+            else:
+                eventos_ops.append(UpdateOne(
+                    {"source": src, "calendario_id": cid, "event_start": event["start"], "event_end": event["end"]},
+                    {"$set": {
+                        "event_start": event["start"],
+                        "event_end": event["end"],
+                        "estado": estado,
+                        "source": src,
+                        "calendario_id": cid,
+                        "alojamiento_id": alojamiento_id,
+                        "ical_uid": ical_uid,
+                        "summary": summary,
+                        "reservation_url": event.get("reservation_url"),
+                        "codigo_reserva": event.get("codigo_reserva"),
+                        "days": event.get("days"),
+                        "updated_at": datetime.utcnow(),
+                        "user_origin": audit.get("user_origin", "system"),
+                        "user_agent": audit.get("user_agent", "system")
+                    }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+                    upsert=True
+                ))
 
-        # 5. Ejecutar bulk eventos
+        # 5. Marcar eventos futuros no emparejados como cache_<source>.
+        #    Solo checkout futuro (> hoy), no readonly y no pares fuera del sync.
+        for src, cid_marca in sorted(pares_in_sync):
+            try:
+                filtro_cache = {
+                    "event_end": {"$gt": hoy},
+                    "source": src,
+                    "calendario_id": cid_marca,
+                    "readonly": {"$ne": True},
+                }
+                if ids_emparejados:
+                    filtro_cache["_id"] = {"$nin": list(ids_emparejados)}
+                result = self.reservas.update_many(
+                    filtro_cache,
+                    {"$set": {"source": f"cache_{src}"}}
+                )
+                if result.modified_count:
+                    print(f"   ↳ {result.modified_count} eventos {src}/{cid_marca} marcados como cache_{src}")
+            except Exception as e:
+                print(f"❌ Error marcando cache {src}: {e}")
+
+        # 6. Ejecutar bulk eventos
         eventos_guardados = 0
         try:
             if eventos_ops:
@@ -389,6 +529,19 @@ class DatabaseService:
         except Exception as e:
             print(f"❌ Error bulk eventos: {e}")
             return 0
+
+        # Limpiar días futuros de las fechas anteriores cuando una reserva se movió.
+        for old_start, old_end, old_cid in rangos_fechas_cambiadas:
+            try:
+                self.dias.delete_many({
+                    "fecha": {"$gte": hoy},
+                    "event_start": old_start,
+                    "event_end": old_end,
+                    "calendario_id": old_cid,
+                    "readonly": {"$ne": True}
+                })
+            except Exception as e:
+                print(f"❌ Error limpiando días de fechas anteriores: {e}")
 
         # 6. Marcar días futuros como cache_<source> por (source, calendario_id).
         for src, cid_marca in sorted(pares_in_sync):
@@ -463,10 +616,11 @@ class DatabaseService:
         # 10. Borrar físicamente los que quedaron como cache_<source> (ya no están en iCal).
         # 3.5.1: por (source, calendario_id) para no borrar santiago cuando solo
         # cambió paraiso (mismo source airbnb, distinta propiedad).
+        # Solo checkout futuro (> hoy): una reserva que termina hoy ya es historial.
         for src, cid_stale in sorted(pares_in_sync):
             try:
                 stale = list(self.reservas.find(
-                    {"event_end": {"$gte": hoy}, "source": f"cache_{src}", "calendario_id": cid_stale, "readonly": {"$ne": True}},
+                    {"event_end": {"$gt": hoy}, "source": f"cache_{src}", "calendario_id": cid_stale, "readonly": {"$ne": True}},
                     {"_id": 1, "event_start": 1, "event_end": 1, "calendario_id": 1}
                 ))
                 # Doble verificación: solo borrar si (source, calendario, start, end) realmente no está en iCal

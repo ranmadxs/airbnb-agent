@@ -1,3 +1,8 @@
+## [3.13.1] - 2026-12-20
+### Fixed
+- Sync iCal/Booking: una reserva que termina hoy (checkout) ya no se borra cuando Booking deja de exportarla. Se conservan las reservas finalizadas (`event_end <= hoy`); las futuras no protegidas que realmente desaparecen del iCal se siguen eliminando.
+- Cambio de fechas en Booking: si una reserva existente cambia de fechas (mismo `ical_uid` o rango que se solapa/comparte inicio o fin), se actualiza el mismo documento conservando huésped, precio, notas y extras. Si Booking recorta el check-in de una estadía en curso, se mantiene la fecha original de check-in.
+
 ## [3.13.0] - 2026-12-19
 ### Added
 - **Precio bruto y comisión (%) en reservas:** el modal de crear/editar reserva mantiene **Precio (CLP)** (neto) y agrega **Valor Bruto (CLP)** y **Comisión (%)**. Precio y Valor Bruto se tipean manualmente y **no se recalculan entre sí** (hay otros cobros intermedios).
