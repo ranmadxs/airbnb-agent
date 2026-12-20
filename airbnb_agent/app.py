@@ -2284,6 +2284,8 @@ def _reserva_to_json(reserva) -> dict:
         "mascotas": reserva.get('mascotas', 0),
         "notas": reserva.get('notas', ''),
         "precio": reserva.get('precio', 0),
+        "precio_bruto": reserva.get('precio_bruto'),
+        "comision_porcentaje": reserva.get('comision_porcentaje'),
         "extra_concepto": reserva.get('extra_concepto', ''),
         "extra_valor": reserva.get('extra_valor', 0),
         "extra_pago_confirmado": reserva.get('extra_pago_confirmado', False),
@@ -2329,6 +2331,21 @@ def api_reservas_por_fecha(fecha):
         "count": len(reservas),
         "reservas": [_reserva_to_json(r) for r in reservas]
     })
+
+
+def _numero_opcional_reserva(value):
+    """Convierte un monto/porcentaje opcional; vacío o inválido => None."""
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        numero = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not (numero == numero) or numero < 0:
+        return None
+    return int(numero) if numero.is_integer() else numero
 
 
 @app.route('/api/reserva/guardar', methods=['POST'])
@@ -2403,6 +2420,15 @@ def api_guardar_reserva():
         'calendario_id': calendario_id,
         'alojamiento_id': alojamiento_id,
     }
+    # Atributos opcionales: solo se envían si tienen valor válido.
+    if 'precio_bruto' in data:
+        precio_bruto = _numero_opcional_reserva(data.get('precio_bruto'))
+        if precio_bruto is not None:
+            datos['precio_bruto'] = precio_bruto
+    if 'comision_porcentaje' in data:
+        comision_pct = _numero_opcional_reserva(data.get('comision_porcentaje'))
+        if comision_pct is not None and comision_pct < 100:
+            datos['comision_porcentaje'] = comision_pct
     
     if datos['event_start'] >= datos['event_end']:
         return jsonify({"success": False, "error": "Check-out debe ser posterior a check-in"})
