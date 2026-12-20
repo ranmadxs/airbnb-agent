@@ -458,7 +458,21 @@
                                     {% if event.codigo_reserva %}
                                     <span class="codigo-badge" title="Código de reserva">🔖 {{ event.codigo_reserva }}</span>
                                     {% endif %}
-                                    {% if event.reservation_url and is_logged_in %}
+                                    {% set es_booking = event.booking_url or event.source == 'booking' %}
+                                    {% set link_reserva = event.reservation_url or event.booking_url %}
+                                    {% if es_booking and is_logged_in %}
+                                    <div class="reservation-info">
+                                        <svg class="user-icon" viewBox="0 0 24 24" fill="currentColor" style="width:16px;height:16px;min-width:16px;max-width:16px;flex-shrink:0;">
+                                            <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
+                                        </svg>
+                                        <span>{% if event.nombre_huesped %}{{ event.nombre_huesped }}{% else %}{{ event.summary }}{% endif %}</span>
+                                    </div>
+                                    {% if link_reserva %}
+                                    <a href="{{ link_reserva }}" target="_blank" class="reservation-link-btn" style="--cal-color: {{ cal_link_color }};">
+                                        Ver en Booking ↗
+                                    </a>
+                                    {% endif %}
+                                    {% elif event.reservation_url and is_logged_in %}
                                     <a href="{{ event.reservation_url }}" target="_blank" class="reservation-link-btn" style="--cal-color: {{ cal_link_color }};">
                                         Ver en Airbnb ↗
                                     </a>
@@ -581,6 +595,11 @@
                                     Interpretar “CLOSED - Not available” como reserva
                                 </label>
                                 <small class="form-hint">Booking usa ese texto para reservas y bloqueos. Actívalo solo si este calendario es de reservas.</small>
+                            </div>
+                            <div class="form-group" id="cal-booking-hotel-group" style="display:none;">
+                                <label>🏨 Hotel ID de Booking <small>(opcional)</small></label>
+                                <input type="text" id="cal-booking-hotel-id" name="booking_hotel_id" inputmode="numeric" pattern="[0-9]*" maxlength="30" placeholder="Ej: 17819902">
+                                <small class="form-hint">Se usa para abrir en Booking la lista de reservas del hotel filtrada por la fecha de check-in.</small>
                             </div>
                             <div class="form-group">
                                 <label>🖼️ Logo <small>(opcional: si no subes, se usa la imagen del alojamiento)</small></label>
@@ -3325,10 +3344,12 @@
             const source = (document.getElementById('cal-source').value || 'airbnb').toLowerCase();
             const bookingGroup = document.getElementById('cal-booking-flag-group');
             const bookingFlag = document.getElementById('cal-booking-flag');
+            const bookingHotelGroup = document.getElementById('cal-booking-hotel-group');
             const urlInput = document.getElementById('cal-url');
             const form = document.getElementById('calendario-form');
             if (!form) return;
             if (bookingGroup) bookingGroup.style.display = source === 'booking' ? 'block' : 'none';
+            if (bookingHotelGroup) bookingHotelGroup.style.display = source === 'booking' ? 'block' : 'none';
             if (source !== 'booking') {
                 if (bookingFlag) bookingFlag.checked = false;
             } else if (autoFlag && bookingFlag) {
@@ -3393,6 +3414,8 @@
             hint.textContent = 'PNG, JPG, WEBP o SVG hasta 2 MB.';
             document.getElementById('cal-booking-flag').checked = false;
             document.getElementById('cal-booking-flag-group').style.display = 'none';
+            document.getElementById('cal-booking-hotel-id').value = '';
+            document.getElementById('cal-booking-hotel-group').style.display = 'none';
             const fileInput = document.getElementById('cal-imagen');
             if (fileInput) fileInput.value = '';
 
@@ -3414,6 +3437,7 @@
                 document.getElementById('cal-source').value = cal.source || 'airbnb';
                 document.getElementById('cal-url').value = cal.url || '';
                 document.getElementById('cal-booking-flag').checked = !!cal.booking_closed_es_reserva;
+                document.getElementById('cal-booking-hotel-id').value = cal.booking_hotel_id || '';
                 // Solo logo PROPIO del calendario; el heredado del alojamiento
                 // no se presenta como si fuera de este calendario.
                 const actual = cal.logo_propio === false
@@ -3433,6 +3457,7 @@
                 document.getElementById('cal-source').value = 'airbnb';
                 document.getElementById('cal-url').value = '';
                 document.getElementById('cal-booking-flag').checked = false;
+                document.getElementById('cal-booking-hotel-id').value = '';
                 actualizarOpcionesFuenteCalendario(true);
             }
             panel.style.display = 'block';
@@ -3620,6 +3645,11 @@
                     (document.getElementById('aloj-nombre').value || '').trim() || alojamientoEditandoNombre || '');
                 fd.append('booking_closed_es_reserva',
                     document.getElementById('cal-booking-flag').checked ? 'true' : 'false');
+                const bookingHotelId = (document.getElementById('cal-booking-hotel-id').value || '').trim();
+                if (bookingHotelId && !/^\d+$/.test(bookingHotelId)) {
+                    throw new Error('Hotel ID de Booking inválido (solo números)');
+                }
+                fd.append('booking_hotel_id', bookingHotelId);
                 const fileInput = document.getElementById('cal-imagen');
                 if (fileInput.files && fileInput.files[0]) {
                     const file = fileInput.files[0];

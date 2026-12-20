@@ -1,8 +1,17 @@
 # Changelog
 
-## [3.13.2] - 2026-12-20
+## [3.14.1] - 2026-12-20
 ### Fixed
 - Calendario: las franjas de reserva ahora solo tienen puntas redondeadas en el check-in y checkout reales. Si la reserva continúa en otra semana (domingo → lunes) o en otro mes, el tramo termina recto hasta el borde del día y el siguiente comienza recto; antes ambos bordes quedaban redondeados y se veían como reservas separadas.
+
+## [3.14.0] - 2026-12-20
+### Added
+- **Hotel ID de Booking por calendario:** campo opcional `booking_hotel_id` (solo números) en el editor de calendarios cuando la plataforma es Booking. Se expone en `/api/calendarios` y se guarda en MongoDB; al editar sin enviarlo se conserva el valor previo.
+- **Botón “Ver en Booking ↗”** en las tarjetas de reservas Booking: arma automáticamente el link a la lista de reservas del hotel filtrada por fecha de check-in (`date_from`/`date_to` y `date_type=arrival`). No guarda `ses`; Booking lo agrega con la sesión activa.
+
+### Changed
+- Las tarjetas Booking mantienen visible el nombre del huésped junto al botón. Si la reserva tiene un `reservation_url` manual, ese link tiene prioridad sobre el generado por fechas.
+- Las reservas Airbnb conservan su botón “Ver en Airbnb ↗” y el comportamiento existente.
 
 ## [3.13.1] - 2026-12-20
 ### Fixed

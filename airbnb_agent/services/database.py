@@ -2340,6 +2340,7 @@ class DatabaseService:
                     "tiene_logo": bool(doc.get("logo_bin")),
                     "alojamiento_id": doc.get("alojamiento_id") or cid,
                     "booking_closed_es_reserva": bool(doc.get("booking_closed_es_reserva")),
+                    "booking_hotel_id": str(doc.get("booking_hotel_id") or "").strip(),
                     "dinamico": True,
                 })
             return out
@@ -2370,6 +2371,11 @@ class DatabaseService:
         logo_bytes = (datos or {}).get("logo_bytes") or b''
         logo_mime = ((datos or {}).get("logo_mime") or "").strip()
         logo_nombre = ((datos or {}).get("logo_nombre") or "").strip()
+        booking_hotel_id = None
+        if "booking_hotel_id" in (datos or {}):
+            booking_hotel_id = str((datos or {}).get("booking_hotel_id") or "").strip()
+            if booking_hotel_id and not booking_hotel_id.isdigit():
+                return {"success": False, "error": "Hotel ID de Booking inválido (solo números)"}
         if logo_bytes and len(logo_bytes) > 2 * 1024 * 1024:
             return {"success": False, "error": "La imagen supera los 2 MB"}
         if not self.connect():
@@ -2404,6 +2410,10 @@ class DatabaseService:
                 flag_booking = self._flag_booleano(datos.get("booking_closed_es_reserva"))
             else:
                 flag_booking = bool((previo or {}).get("booking_closed_es_reserva"))
+            if booking_hotel_id is None:
+                booking_hotel_id = str((previo or {}).get("booking_hotel_id") or "").strip()
+            if source != "booking":
+                booking_hotel_id = ""
             from datetime import datetime as _dt
             campos = {"calendario_id": slug, "nombre": nombre,
                       "source": source, "url": url, "color": color,
@@ -2411,6 +2421,7 @@ class DatabaseService:
                       "logo": logo,
                       "alojamiento_id": alojamiento_id,
                       "booking_closed_es_reserva": flag_booking,
+                      "booking_hotel_id": booking_hotel_id,
                       "updated_at": _dt.now().isoformat()}
             if logo_bytes:
                 campos["logo_bin"] = Binary(logo_bytes)
@@ -2434,6 +2445,7 @@ class DatabaseService:
                     "thumbnail": thumbnail, "logo": logo,
                     "alojamiento_id": alojamiento_id,
                     "booking_closed_es_reserva": flag_booking,
+                    "booking_hotel_id": booking_hotel_id,
                     "tiene_logo": tiene_logo}
         except Exception as e:
             print(f"❌ Error guardando calendario: {e}")
