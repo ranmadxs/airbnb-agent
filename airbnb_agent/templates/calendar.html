@@ -2285,11 +2285,42 @@
             return ia < ib ? -1 : ia > ib ? 1 : 0;
         }
 
+        function colorDeEvento(ev) {
+            const cid = (ev && ev.calendario_id) || '';
+            const cal = calendariosImagenes[cid] || {};
+            return cal.color || getCalendarioColor(cid);
+        }
+
+        // Mismo alojamiento/establecimiento (y por tanto mismo color). Si
+        // ambos eventos traen alojamiento_id distinto, no comparten franja
+        // aunque coincidan en color por casualidad.
+        function mismoEstablecimiento(a, b) {
+            const aidA = (a && (a.alojamiento_id || a.calendario_id)) || '';
+            const aidB = (b && (b.alojamiento_id || b.calendario_id)) || '';
+            if (aidA && aidB && aidA !== aidB) return false;
+            return colorDeEvento(a) === colorDeEvento(b);
+        }
+
+        // Dos reservas del mismo establecimiento (mismo color) que una termina
+        // y la otra inicia el mismo día pueden compartir carril: no se pisan
+        // las noches y en ese día se reparten 1/3 (termina) y 2/3 (inicia).
+        function traspasanMismoDia(a, b) {
+            if (!a || !b) return false;
+            if (!(a.start < a.end) || !(b.start < b.end)) return false;
+            const seTocan = a.end === b.start || b.end === a.start;
+            if (!seTocan) return false;
+            // Solo mismo color (mismo establecimiento) comparte la franja.
+            return mismoEstablecimiento(a, b);
+        }
+
         // Coloreo greedy cronológico sobre rangos de tira [start, end].
         function asignarCarriles(enFila) {
             const finPorCarril = [];
             const carril = new Map();
-            const solapa = (a, b) => a.start <= b.end && b.start <= a.end;
+            function solapa(a, b) {
+                if (traspasanMismoDia(a, b)) return false;
+                return a.start <= b.end && b.start <= a.end;
+            }
             enFila.slice().sort(compararPorInicio).forEach(e => {
                 let c = 0;
                 while (c < finPorCarril.length && solapa(e, finPorCarril[c])) c++;
@@ -2306,6 +2337,25 @@
             const fin = sumarDias(ini, 6);
             const { carril } = asignarCarriles(eventosReservadosEnRango(ini, fin));
             return carril.get(eventIdDe(ev)) ?? 0;
+        }
+
+        // Pareja de traspaso (check-out + check-in el mismo día) en el mismo
+        // carril, si existe. Devuelve el otro evento o null.
+        function parejaTraspaso(ev, dia) {
+            if (!ev || !dia) return null;
+            const lane = carrilEnFila(ev, dia);
+            const id = eventIdDe(ev);
+            return eventosReservadosEnRango(dia, dia).find(o => {
+                if (eventIdDe(o) === id) return false;
+                if (!traspasanMismoDia(ev, o)) return false;
+                return carrilEnFila(o, dia) === lane;
+            }) || null;
+        }
+
+        function eventoTerminaEnTraspaso(ev) {
+            if (!ev || !ev.end) return false;
+            const pareja = parejaTraspaso(ev, ev.end);
+            return !!(pareja && pareja.start === ev.end);
         }
 
         /**
@@ -2376,7 +2426,10 @@
                 + (f.der ? ' con-der' : '')
                 + (f.corteIzq ? ' corte-izq' : '')
                 + (f.corteDer ? ' corte-der' : '')
+                + (f.finTurno ? ' fin-turno' : '')
+                + (f.inicioTurno ? ' inicio-turno' : '')
                 + (f.fin ? ' fin' : '')
+                + (f.finalizada ? ' finalizada' : '')
                 + (etiquetaLarga ? ' label-largo' : '');
             const color = cal.color || getCalendarioColor(cid);
             // Checkout: terminación curva con un gradiente suave del color,
@@ -2426,8 +2479,10 @@
                 // Sin tira continua no hay fondo vecino donde estirar la
                 // etiqueta. Si el nombre no cabe junto al logo y los conteos,
                 // se muestra solo el nombre, centrado.
-                const soloNombre = isAdmin && !f.der && f.anchoCelda > 0
-                    && (f.anchoCelda - fijo) < 30;
+                const anchoPill = f.inicioTurno ? (f.anchoCelda * 2 / 3)
+                    : (f.finTurno ? (f.anchoCelda / 3) : f.anchoCelda);
+                const soloNombre = isAdmin && !f.der && anchoPill > 0
+                    && (anchoPill - fijo) < 30;
                 // Preservar las mayúsculas del apellido; solo normalizar la
                 // primera letra si el nombre viene en minúsculas.
                 const ini = nombre.charAt(0).toUpperCase() + nombre.slice(1);
@@ -2436,6 +2491,7 @@
                     if (per > 0) counts += `<span class="p-count">${per}👤</span>`;
                     if (ma > 0) counts += `<span class="p-count">${ma}🐾</span>`;
                 }
+                let sinConteosTurno = false;
                 // Ancho disponible hasta el checkout de la tira. Se descuenta
                 // logo, conteos y padding para no empujar las insignias fuera
                 // del color de la franja.
@@ -2443,13 +2499,32 @@
                     const dias = Math.max(1, Math.round(
                         (new Date(ev.end + 'T00:00:00') - new Date(f.dia + 'T00:00:00')) / 86400000
                     ) + 1);
-                    // El último día pinta hasta 3/4 de la celda. Sin tope fijo:
-                    // una tira larga debe poder mostrar el nombre completo.
-                    const anchoTira = f.anchoCelda * Math.max(1, dias - 0.25);
-                    nombreMax = Math.max(24, anchoTira - fijo);
-                    // Si el nombre no cabe junto a los conteos pero sí solo,
-                    // el nombre tiene prioridad sobre las insignias.
-                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + canalAncho + logoAncho + 4));
+                    // El último día pinta 3/4 de la celda, o 1/3 si es un
+                    // traspaso (checkout + checkin mismo día mismo color).
+                    // Si la etiqueta arranca en un traspaso, el primer día
+                    // solo ocupa 2/3. Sin tope fijo: una tira larga debe
+                    // poder mostrar el nombre completo.
+                    const fraccionFinal = f.finEnTraspaso ? (1 / 3) : 0.75;
+                    const anchoCeldas = (dias - 1) + fraccionFinal
+                        - (f.inicioTurno ? (1 / 3) : 0);
+                    const anchoMinimo = f.finEnTraspaso ? (1 / 3)
+                        : (f.inicioTurno ? (2 / 3) : 1);
+                    const anchoTira = f.anchoCelda * Math.max(anchoMinimo, anchoCeldas);
+                    // En un traspaso, el contenido de la etiqueta no debe
+                    // invadir la píldora vecina: margen para logos/conteos.
+                    const margenTraspaso = f.finEnTraspaso ? 16 : 0;
+                    const anchoNombreConConteos = anchoTira - fijo - margenTraspaso;
+                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + canalAncho + logoAncho + 4) - margenTraspaso);
+                    if (f.finEnTraspaso && anchoNombreConConteos < 36) {
+                        // En celdas angostas no cabe nombre + conteos: el
+                        // nombre tiene prioridad y se omiten las insignias.
+                        sinConteosTurno = true;
+                        nombreMax = Math.max(8, nombreMaxSinConteos);
+                    } else {
+                        // Si el nombre no cabe junto a los conteos pero sí solo,
+                        // el nombre tiene prioridad sobre las insignias.
+                        nombreMax = Math.max(24, anchoNombreConConteos);
+                    }
                 }
                 if (soloNombre) {
                     pill.classList.add('pill-solo-nombre');
@@ -2458,7 +2533,7 @@
                     dentro = `
                         ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
                         ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
-                        <span class="pill-name">${ini}</span>${counts}
+                        <span class="pill-name">${ini}</span>${sinConteosTurno ? '' : counts}
                     `;
                 }
             } else if (etiqueta === 'logo') {
@@ -2515,10 +2590,16 @@
             const esDomingo = dow === 0;
             const esPrimerDiaMes = dNum === 1;
             const esUltimoDiaMes = diaMas1.slice(0, 7) !== dia.slice(0, 7);
+            const hoy = formatDate(new Date());
 
             vis.forEach((ev) => {
                 const esInicio = ev.start === dia;
                 const esCheckout = dia === ev.end;
+                const esFinalizada = (ev.end || '') < hoy;
+                const parejaHoy = (esInicio || esCheckout) ? parejaTraspaso(ev, dia) : null;
+                const esFinTurno = esCheckout && !!parejaHoy && parejaHoy.start === dia;
+                const esInicioTurno = esInicio && !!parejaHoy && parejaHoy.end === dia;
+                const finEnTraspaso = esFinTurno || eventoTerminaEnTraspaso(ev);
                 // Etiqueta al inicio de la reserva, al cambiar de mes o al
                 // empezar la semana: así una tira que viene de la semana
                 // anterior se vuelve a identificar sin repetir el logo
@@ -2539,6 +2620,10 @@
                     der: sigueDespues && !cortaDer,
                     corteIzq: cortaIzq,
                     corteDer: cortaDer,
+                    finTurno: esFinTurno,
+                    inicioTurno: esInicioTurno,
+                    finEnTraspaso,
+                    finalizada: esFinalizada,
                     etiqueta,
                     // Checkout: se acorta a 3/4 para dejar un respiro antes
                     // del día siguiente (aunque sea una reserva de 1 día).

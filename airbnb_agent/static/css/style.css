@@ -2421,6 +2421,20 @@ header {
 .day-cell.multi-band .pill.fin {
     right: 25%;
 }
+/* Traspaso el mismo día (mismo color/establecimiento): quien termina ocupa
+   1/3 de la celda y quien inicia los 2/3 restantes, ambos en el mismo carril. */
+.day-cell.multi-band .pill.fin-turno {
+    right: 66.666%;
+}
+.day-cell.multi-band .pill.inicio-turno {
+    left: 33.333%;
+}
+/* Reserva con checkout anterior al día actual: se atenúa en gris conservando
+   su color base, como evento finalizado. */
+.day-cell.multi-band .pill.finalizada {
+    opacity: 0.58;
+    filter: grayscale(55%);
+}
 .day-cell.multi-band .pill {
     overflow: visible;
 }

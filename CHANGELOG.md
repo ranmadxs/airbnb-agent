@@ -3,6 +3,8 @@
 ## [3.14.1] - 2026-12-20
 ### Fixed
 - Calendario: las franjas de reserva ahora solo tienen puntas redondeadas en el check-in y checkout reales. Si la reserva continúa en otra semana (domingo → lunes) o en otro mes, el tramo termina recto hasta el borde del día y el siguiente comienza recto; antes ambos bordes quedaban redondeados y se veían como reservas separadas.
+- Calendario: reservas del mismo color/establecimiento donde una termina y otra inicia el mismo día comparten la misma fila; la que termina ocupa 1/3 del día y la que inicia 2/3.
+- Calendario: las reservas cuyo checkout ya pasó respecto al día actual se ven atenuadas en gris, manteniendo su color base.
 
 ## [3.14.0] - 2026-12-20
 ### Added
