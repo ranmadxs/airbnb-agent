@@ -2355,6 +2355,8 @@
             pill.className = 'pill'
                 + (f.izq ? ' con-izq' : '')
                 + (f.der ? ' con-der' : '')
+                + (f.corteIzq ? ' corte-izq' : '')
+                + (f.corteDer ? ' corte-der' : '')
                 + (f.fin ? ' fin' : '')
                 + (etiquetaLarga ? ' label-largo' : '');
             const color = cal.color || getCalendarioColor(cid);
@@ -2492,6 +2494,8 @@
             const dow = new Date(dia + 'T00:00:00').getDay(); // 0=dom, 1=lun
             const esLunes = dow === 1;
             const esDomingo = dow === 0;
+            const esPrimerDiaMes = dNum === 1;
+            const esUltimoDiaMes = diaMas1.slice(0, 7) !== dia.slice(0, 7);
 
             vis.forEach((ev) => {
                 const esInicio = ev.start === dia;
@@ -2500,15 +2504,22 @@
                 // empezar la semana: así una tira que viene de la semana
                 // anterior se vuelve a identificar sin repetir el logo
                 // todos los días.
-                const primeraVez = esInicio || dNum === 1 || esLunes;
+                const primeraVez = esInicio || esPrimerDiaMes || esLunes;
                 const etiqueta = primeraVez ? 'full' : 'nada';
                 const lane = carrilEnFila(ev, dia);
+                const vieneDeAntes = ev.start < dia;
+                const sigueDespues = diaMas1 <= ev.end;
+                // Solo el check-in y el checkout reales llevan punta
+                // redondeada. Si la reserva sigue en otra semana (domingo →
+                // lunes) o en otro mes, el tramo corta recto a tope de celda
+                // y el siguiente empieza recto.
+                const cortaIzq = vieneDeAntes && (esLunes || esPrimerDiaMes);
+                const cortaDer = sigueDespues && (esDomingo || esUltimoDiaMes);
                 const pill = construirPildora(ev, lane, {
-                    // No cruzar el borde de la semana: el lunes y el domingo
-                    // llevan punta redondeada y la tira continúa en la fila
-                    // siguiente. Antes se derramaba fuera de la grilla.
-                    izq: ev.start < dia && !esLunes,
-                    der: diaMas1 <= ev.end && !esDomingo,
+                    izq: vieneDeAntes && !cortaIzq,
+                    der: sigueDespues && !cortaDer,
+                    corteIzq: cortaIzq,
+                    corteDer: cortaDer,
                     etiqueta,
                     // Checkout: se acorta a 3/4 para dejar un respiro antes
                     // del día siguiente (aunque sea una reserva de 1 día).

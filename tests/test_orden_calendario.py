@@ -69,14 +69,54 @@ def test_checkout_con_gradiente():
     assert "linear-gradient" in bloque and "color-mix" in bloque
 
 
-def test_continuacion_no_cruza_la_semana():
-    """Lunes y domingo llevan punta redondeada; la tira no se derrama."""
+def test_continuacion_corta_recta_en_borde_de_semana_o_mes():
+    """Una reserva que sigue en otra semana/mes termina e inicia recta.
+
+    Solo el inicio real (check-in) y el final real (checkout) llevan punta
+    redondeada. Domingo/lunes y el último/primer día del mes son bordes de
+    corte: la tira llega hasta el borde de la celda sin redondear.
+    """
     html = _html()
     idx = html.find("function restaurarPildoras")
     assert idx != -1
-    bloque = html[idx:idx + 2000]
-    assert "!esLunes" in bloque
-    assert "!esDomingo" in bloque
+    bloque = html[idx:html.find("function marcarDias", idx)]
+    assert "const esPrimerDiaMes = dNum === 1;" in bloque
+    assert "const esUltimoDiaMes = diaMas1.slice(0, 7) !== dia.slice(0, 7);" in bloque
+    assert "const vieneDeAntes = ev.start < dia;" in bloque
+    assert "const sigueDespues = diaMas1 <= ev.end;" in bloque
+    assert "const cortaIzq = vieneDeAntes && (esLunes || esPrimerDiaMes);" in bloque
+    assert "const cortaDer = sigueDespues && (esDomingo || esUltimoDiaMes);" in bloque
+    # Las continuaciones normales dentro de la misma fila siguen unidas.
+    assert "izq: vieneDeAntes && !cortaIzq," in bloque
+    assert "der: sigueDespues && !cortaDer," in bloque
+    assert "corteIzq: cortaIzq," in bloque
+    assert "corteDer: cortaDer," in bloque
+    assert "!esLunes" not in bloque
+    assert "!esDomingo" not in bloque
+
+    idx_pill = html.find("function construirPildora")
+    bloque_pill = html[idx_pill:html.find("function pildorasVisibles", idx_pill)]
+    assert "corte-izq" in bloque_pill
+    assert "corte-der" in bloque_pill
+
+
+def test_bordes_de_corte_son_rectos_y_a_tope_de_celda_en_css():
+    css = _css()
+    for selector in (
+        ".day-cell.multi-band .pill.corte-izq",
+        ".day-cell.multi-band .pill.corte-der",
+    ):
+        assert selector in css
+    idx_izq = css.find(".day-cell.multi-band .pill.corte-izq")
+    bloque_izq = css[idx_izq:idx_izq + 260]
+    assert "left: 0" in bloque_izq
+    assert "border-top-left-radius: 0" in bloque_izq
+    assert "border-bottom-left-radius: 0" in bloque_izq
+    idx_der = css.find(".day-cell.multi-band .pill.corte-der")
+    bloque_der = css[idx_der:idx_der + 260]
+    assert "right: 0" in bloque_der
+    assert "border-top-right-radius: 0" in bloque_der
+    assert "border-bottom-right-radius: 0" in bloque_der
 
 
 def test_etiqueta_al_inicio_de_cada_semana():
