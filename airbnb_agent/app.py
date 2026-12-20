@@ -11,6 +11,7 @@ from pathlib import Path
 from datetime import datetime, date, timedelta
 from functools import wraps
 from zoneinfo import ZoneInfo
+from urllib.parse import urlencode
 from flask import Flask, render_template, jsonify, request, session, redirect, url_for
 from dotenv import load_dotenv
 
@@ -193,6 +194,10 @@ CALENDARIO_IMAGEN_MIMES = {
     '.webp': 'image/webp', '.svg': 'image/svg+xml',
 }
 CALENDARIO_SOURCES = ('airbnb', 'booking', 'otro')
+BOOKING_RESERVATIONS_URL = (
+    'https://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/'
+    'search_reservations.html'
+)
 
 # Paleta de colores para calendarios (los creados por admin pueden traer
 # color propio; si no, se les asigna por índice como a los de .env).
@@ -238,7 +243,66 @@ def obtener_todos_calendarios() -> list:
     for c in airbnb_service.calendars:
         c['alojamiento_id'] = (c.get('alojamiento_id') or c.get('calendario_id') or '').strip()
         c['booking_closed_es_reserva'] = bool(c.get('booking_closed_es_reserva'))
+        c['booking_hotel_id'] = str(c.get('booking_hotel_id') or '').strip()
     return airbnb_service.calendars
+
+
+def _booking_reservations_url(hotel_id: str, checkin: str) -> str:
+    """Arma el link al listado de reservas de Booking filtrado por llegada.
+
+    Booking no expone URL por reserva en su iCal; su panel permite filtrar por
+    fecha de check-in. No se guarda `ses`: Booking lo agrega con la sesión
+    activa del administrador.
+    """
+    hotel_id = str(hotel_id or '').strip()
+    checkin = str(checkin or '').strip()
+    if not hotel_id.isdigit() or len(checkin) != 10:
+        return ''
+    try:
+        date.fromisoformat(checkin)
+    except ValueError:
+        return ''
+    query = urlencode({
+        'hotel_id': hotel_id,
+        'lang': 'es',
+        'date_from': checkin,
+        'date_to': checkin,
+        'date_type': 'arrival',
+    })
+    return f"{BOOKING_RESERVATIONS_URL}?{query}"
+
+
+def _enriquecer_booking_urls(events: list, calendarios: list | None = None) -> list:
+    """Agrega `booking_url` a eventos de calendarios Booking configurados."""
+    if not isinstance(events, list) or not events:
+        return events
+    if calendarios is None:
+        calendarios = obtener_todos_calendarios()
+    hoteles = {}
+    for c in calendarios or []:
+        if not isinstance(c, dict):
+            continue
+        if (c.get('source') or '').strip().lower() != 'booking':
+            continue
+        hid = str(c.get('booking_hotel_id') or '').strip()
+        cid = c.get('calendario_id')
+        if hid and cid:
+            hoteles[cid] = hid
+    if not hoteles:
+        return events
+    for ev in events:
+        if not isinstance(ev, dict) or ev.get('booking_url') or ev.get('reservation_url'):
+            continue
+        if ev.get('source') in ('arriendo', 'pago_arriendo'):
+            continue
+        hid = hoteles.get(ev.get('calendario_id'))
+        if not hid:
+            continue
+        checkin = ev.get('start') or ev.get('event_start')
+        url = _booking_reservations_url(hid, checkin)
+        if url:
+            ev['booking_url'] = url
+    return events
 
 
 def _alojamiento_id_calendario(calendario: dict) -> str:
@@ -770,6 +834,8 @@ def home():
                     eventos_filtrados.append(ev)
             events = eventos_filtrados
 
+    cals_home = obtener_todos_calendarios()
+    events = _enriquecer_booking_urls(events, cals_home)
     stats = airbnb_service.get_stats(events)
 
     current = get_month_calendar(initial_year, initial_month)
@@ -781,7 +847,6 @@ def home():
     # Color propio del calendario si trae uno válido, si no paleta por índice.
     # Si un calendario hermano (ej. Booking) no tiene logo propio, hereda el
     # logo/imagen del calendario principal del mismo alojamiento.
-    cals_home = obtener_todos_calendarios()
     principal_por_aloj = {}
     for _c in cals_home:
         _aid = _alojamiento_id_calendario(_c)
@@ -1843,6 +1908,7 @@ def api_calendarios():
             "alojamiento_nombre": aloj_nombres.get(_alojamiento_id_calendario(c))
             or _nombre_desde_alojamiento_id(_alojamiento_id_calendario(c)),
             "booking_closed_es_reserva": bool(c.get('booking_closed_es_reserva')),
+            "booking_hotel_id": str(c.get('booking_hotel_id') or '').strip(),
         }
         for i, c in enumerate(todos)
     ]
@@ -1916,6 +1982,8 @@ def _leer_campos_calendario():
         alojamiento_nombre = (form.get('alojamiento_nombre') or '').strip()
         tiene_flag = 'booking_closed_es_reserva' in form
         flag_booking = _flag_form(form.get('booking_closed_es_reserva'))
+        tiene_booking_hotel_id = 'booking_hotel_id' in form
+        booking_hotel_id = (form.get('booking_hotel_id') or '').strip()
     else:
         data = request.get_json(silent=True) or {}
         nombre = (data.get('nombre') or '').strip()
@@ -1928,6 +1996,8 @@ def _leer_campos_calendario():
         alojamiento_nombre = (data.get('alojamiento_nombre') or '').strip()
         tiene_flag = 'booking_closed_es_reserva' in data
         flag_booking = _flag_form(data.get('booking_closed_es_reserva'))
+        tiene_booking_hotel_id = 'booking_hotel_id' in data
+        booking_hotel_id = str(data.get('booking_hotel_id') or '').strip()
 
     if not nombre:
         return None, None, ({"success": False, "error": "Nombre requerido"}, 400)
@@ -1935,6 +2005,8 @@ def _leer_campos_calendario():
         return None, None, ({"success": False, "error": "Plataforma inválida"}, 400)
     if url and not url.lower().startswith('http'):
         return None, None, ({"success": False, "error": "URL iCal inválida"}, 400)
+    if booking_hotel_id and not booking_hotel_id.isdigit():
+        return None, None, ({"success": False, "error": "Hotel ID de Booking inválido (solo números)"}, 400)
     if color:
         import re as _re
         if not _re.fullmatch(r'#[0-9a-fA-F]{6}', color):
@@ -1946,6 +2018,8 @@ def _leer_campos_calendario():
             campos["alojamiento_nombre"] = alojamiento_nombre[:80]
     if tiene_flag:
         campos["booking_closed_es_reserva"] = flag_booking
+    if tiene_booking_hotel_id:
+        campos["booking_hotel_id"] = booking_hotel_id
     return campos, archivo, None
 
 
@@ -2200,6 +2274,8 @@ def api_dias():
 def api_eventos_db():
     """API: Eventos desde MongoDB."""
     eventos = db_service.obtener_eventos()
+    if isinstance(eventos, list):
+        eventos = _enriquecer_booking_urls(eventos)
     return jsonify({"total": len(eventos), "eventos": eventos})
 
 
