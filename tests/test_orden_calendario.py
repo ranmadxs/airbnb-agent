@@ -198,14 +198,49 @@ def test_eventos_finalizados_se_ven_grises_y_opacos():
     assert "grayscale(" in bloque_css
 
 
-def test_etiqueta_al_inicio_de_cada_semana():
-    """Una tira que viene de la semana anterior se vuelve a identificar."""
+def test_logos_solo_al_inicio_y_en_cambio_de_mes_y_nombre_al_iniciar_semana():
+    """Los logos van solo al inicio real o al cambiar de mes si la reserva cruza mes.
+
+    El nombre sí se repite al empezar la semana (lunes), como antes, para
+    identificar la tira en la nueva fila; los logos no se repiten ahí ni en el
+    checkout de una reserva que empieza y termina el mismo mes.
+    """
     html = _html()
     idx = html.find("function restaurarPildoras")
     assert idx != -1
-    bloque = html[idx:idx + 2000]
-    assert "esLunes" in bloque
-    assert "primeraVez" in bloque
+    bloque = html[idx:html.find("function marcarDias", idx)]
+    assert "const esLunes = dow === 1;" in bloque
+    assert "const mesInicio = (ev.start || '').slice(0, 7);" in bloque
+    assert "const mesFin = (ev.end || '').slice(0, 7);" in bloque
+    assert "const cruzaMes = mesInicio !== mesFin;" in bloque
+    assert "const mostrarLogos = esInicio || (esPrimerDiaMes && cruzaMes);" in bloque
+    assert "const primeraVez = mostrarLogos || esLunes;" in bloque
+    assert "conLogos: mostrarLogos," in bloque
+    assert "primeraVez = esInicio || esPrimerDiaMes || esLunes" not in bloque
+    # esLunes se conserva para el corte visual y para repetir el nombre.
+    assert "cortaIzq = vieneDeAntes && (esLunes || esPrimerDiaMes)" in bloque
+
+
+def test_logos_condicionados_por_con_logos_en_construir_pildora():
+    """Al repetir el nombre por cambio de semana se omiten logos y se gana ancho."""
+    html = _html()
+    idx = html.find("function construirPildora")
+    assert idx != -1
+    bloque = html[idx:html.find("function pildorasVisibles", idx)]
+    assert "const conLogos = f.conLogos !== false;" in bloque
+    assert "const canalLogo = conLogos ? channelLogoUrl(canalSource) : '';" in bloque
+    assert "const logo = conLogos ? calLogoUrl(cal) : '';" in bloque
+    assert "const logosHtml =" in bloque
+
+
+def test_etiqueta_larga_tambien_para_publico_sin_login():
+    """El público deslogueado también necesita ancho para los contadores."""
+    html = _html()
+    idx = html.find("function construirPildora")
+    assert idx != -1
+    bloque = html[idx:html.find("function pildorasVisibles", idx)]
+    assert "const etiquetaLarga = f.etiqueta === 'full' && f.der;" in bloque
+    assert "(isAdmin || f.solo)" not in bloque
 
 
 def test_overflow_con_chip_mas_n():
@@ -269,3 +304,24 @@ def test_conteos_ceden_ante_nombre_completo():
     assert "nombreMaxSinConteos" in html
     assert "countsEls.forEach(el => el.remove())" in html
     assert "nameEl.scrollWidth <= maxSin + 1" in html
+
+
+def test_pildora_angosta_conserva_logos_de_canal_y_alojamiento():
+    """La tira en celda angosta puede priorizar el nombre, pero no pierde logos."""
+    html = _html()
+    idx = html.find("if (soloNombre) {")
+    assert idx != -1
+    fin = html.find("} else {", idx)
+    assert fin != -1
+    bloque = html[idx:fin]
+    assert "pill-solo-nombre" in bloque
+    assert "logosHtml" in bloque
+    assert "pill-name" in bloque
+
+    idx_logos = html.find("const logosHtml =")
+    assert idx_logos != -1
+    bloque_logos = html[idx_logos:html.find("let etiqueta", idx_logos)]
+    assert "canalLogo" in bloque_logos
+    assert "pill-canal-logo" in bloque_logos
+    assert "logo" in bloque_logos
+    assert "pill-logo" in bloque_logos

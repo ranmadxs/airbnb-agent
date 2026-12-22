@@ -2375,17 +2375,22 @@ header {
     max-width: none;
     flex-shrink: 0;
 }
-/* Reserva de un solo día en celda angosta: el nombre es lo importante.
-   Sin logo ni conteos, ocupa el ancho completo de la tira. */
+/* Reserva en celda angosta: conserva logos de canal/alojamiento y prioriza
+   el nombre (sin conteos). */
 .day-cell.multi-band .pill.pill-solo-nombre {
-    justify-content: center;
-    gap: 0;
-    padding: 0 4px;
+    gap: 2px;
+    padding: 0 4px 0 2px;
+}
+.day-cell.multi-band .pill.pill-solo-nombre .pill-canal-logo,
+.day-cell.multi-band .pill.pill-solo-nombre .pill-logo {
+    margin-right: 0;
 }
 .day-cell.multi-band .pill.pill-solo-nombre .pill-name {
     flex: 1 1 auto;
+    min-width: 0;
     max-width: none;
-    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 /* Guardarraíl: nada dentro de la tarjeta ensancha la página. */
 .calendar-card {

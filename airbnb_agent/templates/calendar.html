@@ -2416,8 +2416,10 @@
         function construirPildora(ev, carril, flags) {
             const f = flags || {};
             const layout = f.layout || layoutBandasMes || calcularLayoutBandas();
-            // Etiqueta larga: la tira continúa y el fondo lo aportan días vecinos.
-            const etiquetaLarga = f.etiqueta === 'full' && f.der && (isAdmin || f.solo);
+            // Etiqueta larga: la tira continúa y la etiqueta usa el ancho de
+            // los días siguientes. También para público sin login, para que
+            // los contadores no queden tapados por la píldora del día vecino.
+            const etiquetaLarga = f.etiqueta === 'full' && f.der;
             const cid = ev.calendario_id || '';
             const cal = calendariosImagenes[cid] || {};
             const pill = document.createElement('div');
@@ -2449,15 +2451,20 @@
             pill.style.fontSize = `${Math.max(8, Math.min(12, layout.alto - 6))}px`;
             pill.style.transform = 'none';
             // Canal: el del evento; si es manual (admin), el de SU calendario.
+            const conLogos = f.conLogos !== false;
             const calCfg = calendariosDisponibles.find(c => c.calendario_id === cid) || {};
             const canalSource = channelLogoUrl(ev.source) ? (ev.source || '').toLowerCase()
                 : (calCfg.source || cal.source || '');
-            const canalLogo = channelLogoUrl(canalSource);
+            const canalLogo = conLogos ? channelLogoUrl(canalSource) : '';
             const conCanal = !!canalLogo;
             if (conCanal) pill.classList.add('pill-con-canal');
             const nombreCal = calendariosDisponibles.find(c => c.calendario_id === cid)?.nombre || '';
-            const logo = calLogoUrl(cal);
-            const dot = '<span class="pill-dot"></span>';
+            const logo = conLogos ? calLogoUrl(cal) : '';
+            const dot = conLogos ? '<span class="pill-dot"></span>' : '';
+            const logosHtml = conLogos ? `
+                ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
+                ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
+            ` : '';
             let etiqueta = f.etiqueta || 'logo';
             if (etiqueta !== 'full' && etiqueta !== 'logo') etiqueta = 'nada';
             let dentro = '';
@@ -2471,9 +2478,10 @@
                 // Conteos: personas (adultos+niños) y mascotas, sin "+" (ej. "2👤", "1🐾").
                 const ad = ev.adultos || 0, ni = ev.ninos || 0, ma = ev.mascotas || 0;
                 const per = ad + ni;
-                const logoAncho = logo ? 30 : 8;
+                const logoAncho = conLogos ? (logo ? 30 : 8) : 0;
                 const canalAncho = conCanal ? 14 : 0;
-                const fijo = 12 + canalAncho + 6 + logoAncho + 4
+                const margenLogos = conLogos ? (canalAncho + 6 + logoAncho + 4) : 0;
+                const fijo = 12 + margenLogos
                     + (per > 1 ? 18 : 0)
                     + (ma > 0 ? 18 : 0);
                 // Sin tira continua no hay fondo vecino donde estirar la
@@ -2514,7 +2522,7 @@
                     // invadir la píldora vecina: margen para logos/conteos.
                     const margenTraspaso = f.finEnTraspaso ? 16 : 0;
                     const anchoNombreConConteos = anchoTira - fijo - margenTraspaso;
-                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + canalAncho + logoAncho + 4) - margenTraspaso);
+                    nombreMaxSinConteos = Math.max(24, anchoTira - (12 + (conLogos ? canalAncho + logoAncho + 4 : 0)) - margenTraspaso);
                     if (f.finEnTraspaso && anchoNombreConConteos < 36) {
                         // En celdas angostas no cabe nombre + conteos: el
                         // nombre tiene prioridad y se omiten las insignias.
@@ -2528,19 +2536,20 @@
                 }
                 if (soloNombre) {
                     pill.classList.add('pill-solo-nombre');
-                    dentro = `<span class="pill-name">${ini}</span>`;
+                    // Sin espacio para conteos, pero conserva los logos de
+                    // canal y alojamiento cuando corresponde mostrarlos.
+                    dentro = `
+                        ${logosHtml}
+                        <span class="pill-name">${ini}</span>
+                    `;
                 } else {
                     dentro = `
-                        ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
-                        ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
+                        ${logosHtml}
                         <span class="pill-name">${ini}</span>${sinConteosTurno ? '' : counts}
                     `;
                 }
             } else if (etiqueta === 'logo') {
-                dentro = `
-                    ${canalLogo ? `<img src="${canalLogo}" class="pill-canal-logo" alt="" loading="lazy" onerror="this.remove">` : ''}
-                    ${logo ? `<img src="${logo}" class="pill-logo" alt="" loading="lazy" onerror="this.remove">` : dot}
-                `;
+                dentro = logosHtml;
             }
             // 'nada': tira limpia (solo, días intermedios).
             pill.innerHTML = dentro;
@@ -2600,11 +2609,17 @@
                 const esFinTurno = esCheckout && !!parejaHoy && parejaHoy.start === dia;
                 const esInicioTurno = esInicio && !!parejaHoy && parejaHoy.end === dia;
                 const finEnTraspaso = esFinTurno || eventoTerminaEnTraspaso(ev);
-                // Etiqueta al inicio de la reserva, al cambiar de mes o al
-                // empezar la semana: así una tira que viene de la semana
-                // anterior se vuelve a identificar sin repetir el logo
-                // todos los días.
-                const primeraVez = esInicio || esPrimerDiaMes || esLunes;
+                // Logos (Airbnb + alojamiento): solo al inicio real de la
+                // reserva o al entrar a un mes nuevo si la reserva cruza de
+                // mes. Nunca en el checkout ni por cambio de semana.
+                const mesInicio = (ev.start || '').slice(0, 7);
+                const mesFin = (ev.end || '').slice(0, 7);
+                const cruzaMes = mesInicio !== mesFin;
+                const mostrarLogos = esInicio || (esPrimerDiaMes && cruzaMes);
+                // El nombre sí se repite al empezar la semana (lunes) para
+                // identificar la tira en la nueva fila, como antes; pero sin
+                // logos.
+                const primeraVez = mostrarLogos || esLunes;
                 const etiqueta = primeraVez ? 'full' : 'nada';
                 const lane = carrilEnFila(ev, dia);
                 const vieneDeAntes = ev.start < dia;
@@ -2625,6 +2640,7 @@
                     finEnTraspaso,
                     finalizada: esFinalizada,
                     etiqueta,
+                    conLogos: mostrarLogos,
                     // Checkout: se acorta a 3/4 para dejar un respiro antes
                     // del día siguiente (aunque sea una reserva de 1 día).
                     fin: esCheckout,
