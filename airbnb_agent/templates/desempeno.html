@@ -1254,9 +1254,8 @@
         let totalReservasAnual = 0, totalReservasTinajaAnual = 0, totalAdultosAnual = 0, totalNinosAnual = 0, totalMascotasAnual = 0;
         let puntosAnualCompletos = [];
         let puntosAnualGraficados = [];
-        const hoy = new Date();
-        const yActual = hoy.getFullYear();
-        const mActual = hoy.getMonth() + 1;
+        const yActual = {{ current_year }};
+        const mActual = {{ current_month }};
         document.getElementById('anual-desde').value = `${yActual}-01`;
         document.getElementById('anual-hasta').value = `${yActual}-${String(mActual).padStart(2,'0')}`;
 
@@ -1684,9 +1683,8 @@
         let metaAgrupados = {};
         let metaFiltros = [];
 
-        const metaHoy = new Date();
-        const metaYActual = metaHoy.getFullYear();
-        const metaMActual = metaHoy.getMonth() + 1;
+        const metaYActual = {{ current_year }};
+        const metaMActual = {{ current_month }};
 
         document.getElementById('tab-btn-meta').onclick = () => {
             document.querySelectorAll('.desempeno-tab').forEach(t => t.classList.remove('active'));
@@ -2152,10 +2150,9 @@
             const primerDia = new Date(trxYear, trxMonth - 1, 1).getDay(); // 0 = Dom
             const celdasVacias = Array(primerDia).fill('').map(() => '<div class="desempeno-trx-dia vacio"></div>');
 
-            const hoy = new Date();
-            const diaHoy = hoy.getDate();
-            const mesHoy = hoy.getMonth() + 1;
-            const anioHoy = hoy.getFullYear();
+            const diaHoy = {{ current_day }};
+            const mesHoy = {{ current_month }};
+            const anioHoy = {{ current_year }};
 
             const celdas = trxDiasData.map(d => {
                 const tieneTrx = d.trxs && d.trxs.length > 0;

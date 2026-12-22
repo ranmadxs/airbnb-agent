@@ -8,15 +8,15 @@ import os
 import calendar
 import tomllib
 from pathlib import Path
-from datetime import datetime, date, timedelta
+from datetime import date, datetime, time as dt_time, timedelta
 from functools import wraps
-from zoneinfo import ZoneInfo
 from urllib.parse import urlencode
 from flask import Flask, render_template, jsonify, request, session, redirect, url_for
 from dotenv import load_dotenv
 
 from .services.airbnb_calendar import airbnb_service, _slugify
 from .services.database import db_service
+from .services.time_utils import TIMEZONE, ZONA_HORARIA, ahora_local, hoy_local
 
 load_dotenv()
 
@@ -67,12 +67,16 @@ try:
     MERCADOPAGO_BOTONES = json.loads(os.getenv('MERCADOPAGO_BOTONES', '[]')) or _mp_botones_default
 except Exception:
     MERCADOPAGO_BOTONES = _mp_botones_default
-TIMEZONE = os.getenv('TIMEZONE', 'America/Santiago')
 
 
 def _now_local():
     """Fecha/hora actual en la zona horaria de la propiedad (evita desfase en producción UTC)."""
-    return datetime.now(ZoneInfo(TIMEZONE))
+    return ahora_local()
+
+
+def _hoy_local():
+    """Fecha actual en la zona horaria de la propiedad."""
+    return hoy_local()
 
 MESES_ES = ['', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
              'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
@@ -465,7 +469,7 @@ def _calcular_ingresos_mes_reservas(
     """
     inicio_mes = date(year, month, 1)
     fin_mes = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
-    hoy = date.today()
+    hoy = _hoy_local()
 
     ingreso_arriendo = 0
     ingreso_tinaja = 0
@@ -958,7 +962,8 @@ def reservatinaja(codigo_reserva):
     fecha_tope = start - timedelta(days=1)
     # Fecha tope para cancelar: 2 días antes del check-in
     fecha_cancelar_tope = start - timedelta(days=2)
-    hoy = _now_local().date()  # Usar zona horaria de la propiedad (evita desfase UTC)
+    now_local = _now_local()
+    hoy = now_local.date()  # Usar zona horaria de la propiedad (evita desfase UTC)
 
     # Si ya tiene tinaja reservada: mostrar estado y opción de cancelar.
     # Estacionamiento u otro extra no cuentan como tinaja.
@@ -1014,12 +1019,16 @@ def reservatinaja(codigo_reserva):
             'dia_semana': DIAS_SEMANA[f.weekday()],
         })
 
+    fecha_tope_dt = datetime.combine(fecha_tope, dt_time(23, 59, 59), tzinfo=ZONA_HORARIA)
+
     return render_template('reservatinaja.html',
                          reserva=reserva,
                          fechas=fechas_info,
                          noches=noches,
                          paso=1,
                          fecha_tope=fecha_tope.strftime('%Y-%m-%d'),
+                         fecha_tope_ms=int(fecha_tope_dt.timestamp() * 1000),
+                         server_now_ms=int(now_local.timestamp() * 1000),
                          hoy=hoy.strftime('%Y-%m-%d'),
                          puede_reservar=True,
                          tinaja_reservada=False,
@@ -1239,19 +1248,21 @@ def tinaja():
 @login_required
 def desempeno():
     """Vista de desempeño financiero (ingresos/gastos por mes)."""
-    now = datetime.now()
+    now = _now_local()
     return render_template('desempeno.html',
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
                          current_year=now.year,
-                         current_month=now.month)
+                         current_month=now.month,
+                         current_day=now.day,
+                         today=now.strftime('%Y-%m-%d'))
 
 
 @app.route('/ranking')
 @login_required
 def ranking():
     """Vista ranking admin (anual + global) por ingresos brutos."""
-    now = datetime.now()
+    now = _now_local()
     return render_template('ranking.html',
                          version=APP_VERSION,
                          property_name=PROPERTY_NAME,
@@ -1262,7 +1273,7 @@ def ranking():
 @login_required
 def api_desempeno():
     """API: Datos de desempeño mensual (ingresos, gastos, pagado/próximos). Acepta ?calendario_ids= para filtrar gastos."""
-    year = request.args.get('year', datetime.now().year, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
     calendario_ids = _parse_calendario_ids()
 
     ical_events = airbnb_service.fetch_events()
@@ -1358,8 +1369,8 @@ def api_desempeno():
 @login_required
 def api_desempeno_dias():
     """API: Eventos diarios de ingresos (checkout) y gastos (fecha_pago) para un mes."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     inicio_mes = f"{year}-{str(month).zfill(2)}-01"
     fin_mes = f"{year + 1}-01-01" if month == 12 else f"{year}-{str(month + 1).zfill(2)}-01"
 
@@ -1392,8 +1403,8 @@ def api_desempeno_dias():
 @login_required
 def api_transacciones_mes():
     """API: Transacciones BCI de un mes (ingresos/abonos y egresos/cargos)."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     
     transacciones = db_service.obtener_transacciones_mes(year, month)
     
@@ -1461,8 +1472,8 @@ def api_month():
     Pagos de arriendo (alias categoria==arriendo) solo se fusionan con
     sesión admin; anónimo recibe solo reservas iCal/manual.
     """
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     calendario_ids = _parse_calendario_ids()
     pagos = _pagos_arriendo_si_admin(year, month)
     return jsonify(get_month_calendar(year, month, include_events=True,
@@ -1473,15 +1484,15 @@ def api_month():
 @app.route('/api/month/tinaja')
 def api_month_tinaja():
     """API: Datos de un mes con solo reservas con extra Tinaja."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     return jsonify(get_month_calendar_tinaja(year, month, include_events=True))
 
 
 @app.route('/api/promedio-anual')
 def api_promedio_anual():
     """API: Calcula el promedio de ingresos de meses cerrados (dic anterior + meses hasta hoy)."""
-    hoy = date.today()
+    hoy = _hoy_local()
     anio_hoy = hoy.year
     mes_hoy = hoy.month
     
@@ -1699,9 +1710,9 @@ def _pagos_arriendo_anio(year: int) -> list:
 @login_required
 def api_ranking():
     """API: ranking anual top15 por ingresos brutos."""
-    year = request.args.get('year', date.today().year, type=int)
+    year = request.args.get('year', _hoy_local().year, type=int)
     if year is None:
-        year = date.today().year
+        year = _hoy_local().year
     if not 1 <= year <= 9999:
         return jsonify({'error': 'Año inválido'}), 400
     all_events = db_service.obtener_eventos_formato_ical()
@@ -1723,7 +1734,7 @@ def api_ranking():
 def api_ranking_global():
     """API: ranking global todos los años top15 meses + establecimientos."""
     all_events = db_service.obtener_eventos_formato_ical() or []
-    hoy = date.today().year
+    hoy = _hoy_local().year
     anios = set()
     for ev in all_events:
         try:
@@ -1789,7 +1800,7 @@ def api_ranking_global():
 def api_estadisticas_total_mes():
     """API: Estadísticas de balance por mes para colores y ranking MVP (mean, std, 1° y 2° lugar)."""
     import math
-    year = request.args.get('year', date.today().year, type=int)
+    year = request.args.get('year', _hoy_local().year, type=int)
 
     all_events = db_service.obtener_eventos_formato_ical()
     # Misma fuente de ingresos que la tarjeta Total del Mes y el ranking anual:
@@ -1824,7 +1835,7 @@ def api_estadisticas_total_mes():
     ordenado = sorted(balances, key=lambda x: x['balance'], reverse=True)
     ranking = [{'mes': b['mes'], 'anio': b['anio'], 'posicion': i + 1} for i, b in enumerate(ordenado)]
 
-    hoy = date.today()
+    hoy = _hoy_local()
 
     def mes_finalizado(m, a):
         return a < hoy.year or (a == hoy.year and m < hoy.month)
@@ -2296,8 +2307,8 @@ def api_sync():
 @app.route('/api/calendario')
 def api_calendario():
     """API: Días del calendario por mes."""
-    anio = request.args.get('anio', datetime.now().year, type=int)
-    mes = request.args.get('mes', datetime.now().month, type=int)
+    anio = request.args.get('anio', _now_local().year, type=int)
+    mes = request.args.get('mes', _now_local().month, type=int)
     dias = db_service.obtener_dias(anio, mes)
     return jsonify({
         "anio": anio,
@@ -2627,10 +2638,10 @@ def admin_reserva():
                 else:
                     error = resultado.get('error', 'Error al guardar')
     
-    now = datetime.now()
+    now = _now_local()
     codigo_inicial = ''
     if not reserva:
-        codigo_inicial = f"RES-{datetime.utcnow().strftime('%Y%m%d%H%M')}"
+        codigo_inicial = f"RES-{_now_local().strftime('%Y%m%d%H%M')}"
     extra = extra_meta_formulario(reserva)
     extra_otro = (
         (reserva.get('extra_concepto') or '').strip()
@@ -2693,8 +2704,8 @@ def _api_gasto_id_generico(coleccion: str, gasto_id: str):
 @login_required
 def obtener_gastos_mes():
     """Obtiene todos los gastos del mes (agua, internet, gasolina, aseo, otros, electricidad) en un solo llamado."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     return jsonify(db_service.obtener_gastos_mes(year, month, calendario_ids=_parse_calendario_ids()))
 
 # ============================================================
@@ -2705,8 +2716,8 @@ def obtener_gastos_mes():
 @login_required
 def obtener_gastos_agua():
     """Obtiene gastos de agua del mes especificado."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     
     gastos = db_service.obtener_gastos_agua(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
@@ -2747,8 +2758,8 @@ def api_gasto_agua_id(gasto_id):
 @login_required
 def obtener_gastos_internet():
     """Obtiene gastos de internet del mes especificado."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     
     gastos = db_service.obtener_gastos_internet(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
@@ -2788,8 +2799,8 @@ def api_gasto_internet_id(gasto_id):
 @login_required
 def obtener_gastos_gasolina():
     """Obtiene gastos de transporte (colección histórica gastos_gasolina) del mes."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     
     gastos = db_service.obtener_gastos_gasolina(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
@@ -2827,8 +2838,8 @@ def api_gasto_gasolina_id(gasto_id):
 @login_required
 def obtener_gastos_transporte():
     """Alias de /api/gastos/gasolina con nombre UI Transporte."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     gastos = db_service.obtener_gastos_gasolina(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
 
@@ -2866,8 +2877,8 @@ def api_gasto_transporte_id(gasto_id):
 @login_required
 def obtener_gastos_aseo():
     """Obtiene gastos de aseo del mes especificado."""
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     
     gastos = db_service.obtener_gastos_aseo(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
@@ -2906,8 +2917,8 @@ def api_gasto_aseo_id(gasto_id):
 @app.route('/api/gastos/otros', methods=['GET'])
 @login_required
 def obtener_gastos_otros():
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     gastos = db_service.obtener_gastos_otros(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
 
@@ -2942,8 +2953,8 @@ def api_gasto_otros_id(gasto_id):
 @app.route('/api/gastos/electricidad', methods=['GET'])
 @login_required
 def obtener_gastos_electricidad():
-    year = request.args.get('year', datetime.now().year, type=int)
-    month = request.args.get('month', datetime.now().month, type=int)
+    year = request.args.get('year', _now_local().year, type=int)
+    month = request.args.get('month', _now_local().month, type=int)
     gastos = db_service.obtener_gastos_electricidad(year, month, calendario_ids=_parse_calendario_ids())
     return jsonify({"gastos": gastos})
 

@@ -40,7 +40,8 @@ def make_db(monkeypatch):
 
 
 def future(days_from_now: int) -> str:
-    return (datetime.now() + timedelta(days=days_from_now)).strftime("%Y-%m-%d")
+    from airbnb_agent.services.time_utils import hoy_local
+    return (hoy_local() + timedelta(days=days_from_now)).isoformat()
 
 
 def make_dt(year, month, day):

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.3] - 2026-12-21
+### Fixed
+- Zona horaria Chile: se agregó el helper central `airbnb_agent/services/time_utils.py` (`America/Santiago` vía `TIMEZONE`) y se reemplazó la hora del servidor/navegador por la fecha local de Chile en sincronización, estadísticas, gastos, checkouts, códigos de reserva, valores por defecto del frontend y countdown de tinaja.
+- Sync iCal: una reserva que termina mañana en hora Chile ya no se omite cuando el servidor de Vercel ya está en el día siguiente UTC (caso reserva `paraiso_estacion_2` del 21→22 de diciembre).
+- Calendario: los logos de canal y alojamiento aparecen solo al inicio real de la reserva o al entrar a un mes nuevo cuando la reserva cruza de mes; nunca en el checkout ni por cambio de semana. El nombre se sigue repitiendo al empezar la semana (sin logos) para identificar la tira en la nueva fila.
+- Calendario: las celdas angostas conservan los logos junto al nombre (caso Rodolfo) y el público sin login recibe el ancho completo de la tira para que los contadores de personas y mascotas no queden tapados por el día siguiente.
+
 ## [3.14.2] - 2026-12-21
 ### Fixed
 - Rendimiento: `listar_calendarios()` ya no descarga los logos binarios (`logo_bin`) de MongoDB en cada request. Ahora el listado solo consulta metadatos y calcula `tiene_logo` en la base de datos; antes cada request no estático tardaba ~24s y el sitio quedaba cargando.

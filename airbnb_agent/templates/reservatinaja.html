@@ -323,6 +323,10 @@
         const MERCADOPAGO_BOTONES = {{ (mercadopago_botones or []) | tojson }};
         const MERCADOPAGO_LINK = {{ mercadopago_link | tojson }};
         const FECHA_TOPE = "{{ fecha_tope if fecha_tope else '' }}";
+        // Timestamps calculados en Chile por el servidor (independiente del reloj/zona del navegador)
+        const FECHA_TOPE_MS = {{ fecha_tope_ms | default('null') }};
+        const SERVER_NOW_MS = {{ server_now_ms | default('null') }};
+        const DESFASE_SERVIDOR_MS = SERVER_NOW_MS !== null ? (SERVER_NOW_MS - Date.now()) : 0;
         const PUEDE_RESERVAR = {{ 'true' if puede_reservar else 'false' }};
         const TINAJA_RESERVADA = {{ 'true' if tinaja_reservada else 'false' }};
         const PUEDE_CANCELAR = {{ 'true' if puede_cancelar else 'false' }};
@@ -342,19 +346,18 @@
 
         // Countdown hasta fin del día de fecha tope (23:59:59)
         function actualizarCountdown() {
-            if (!PUEDE_RESERVAR || !FECHA_TOPE) return;
+            if (!PUEDE_RESERVAR || !FECHA_TOPE || FECHA_TOPE_MS === null || SERVER_NOW_MS === null) return;
             const countEl = document.getElementById('rtj-countdown');
             const subEl = document.getElementById('rtj-countdown-sub');
             if (!countEl) return;
-            const [y, m, d] = FECHA_TOPE.split('-').map(Number);
-            const finTope = new Date(y, m - 1, d, 23, 59, 59);
-            const ahora = new Date();
-            if (ahora >= finTope) {
+            const finTopeMs = FECHA_TOPE_MS;
+            const ahoraMs = Date.now() + DESFASE_SERVIDOR_MS;
+            if (ahoraMs >= finTopeMs) {
                 countEl.textContent = 'Plazo vencido';
                 if (subEl) subEl.textContent = 'Ya no puedes reservar tinaja para esta estadía.';
                 return;
             }
-            let ms = finTope - ahora;
+            let ms = finTopeMs - ahoraMs;
             const dias = Math.floor(ms / 86400000);
             ms %= 86400000;
             const horas = Math.floor(ms / 3600000);

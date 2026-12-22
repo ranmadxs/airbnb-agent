@@ -237,13 +237,32 @@ class TestGetStats:
 
     def test_ocupacion_en_ventana_30_dias(self, service):
         from datetime import datetime, timedelta
-        hoy = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        from airbnb_agent.services.time_utils import hoy_local
+        hoy = datetime.combine(hoy_local(), datetime.min.time())
         en_15 = (hoy + timedelta(days=15)).strftime("%Y-%m-%d")
         en_20 = (hoy + timedelta(days=20)).strftime("%Y-%m-%d")
         eventos = [
             {"estado": "reservado", "start": en_15, "end": en_20},  # 5 días dentro
         ]
         stats = service.get_stats(eventos)
+        assert stats["reserved_days_30"] == 5
+        assert stats["ocupacion_30"] == round(5 / 30 * 100)
+
+    def test_ventana_30_dias_usa_fecha_local_chile(self, service, monkeypatch):
+        from datetime import date
+        import airbnb_agent.services.airbnb_calendar as calendar_module
+
+        monkeypatch.setattr(
+            calendar_module,
+            "hoy_local",
+            lambda: date(2025, 1, 1),
+            raising=False,
+        )
+        eventos = [
+            {"estado": "reservado", "start": "2025-01-15", "end": "2025-01-20"},
+        ]
+        stats = service.get_stats(eventos)
+        assert stats["upcoming_reservations"] == 1
         assert stats["reserved_days_30"] == 5
         assert stats["ocupacion_30"] == round(5 / 30 * 100)
 

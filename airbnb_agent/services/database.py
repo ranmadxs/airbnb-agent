@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from dotenv import load_dotenv
 
 from .airbnb_calendar import _slugify
+from .time_utils import ahora_local, fecha_hoy_local
 
 load_dotenv()
 
@@ -149,7 +150,11 @@ class DatabaseService:
         """Verifica si necesita sincronizar."""
         if self.ultima_sync is None:
             return True
-        return (datetime.now() - self.ultima_sync).total_seconds() > self.sync_interval
+        ultima = self.ultima_sync
+        if ultima.tzinfo is None:
+            # Compatibilidad con valores naive de tests/código previo.
+            ultima = ultima.astimezone()
+        return (ahora_local() - ultima).total_seconds() > self.sync_interval
     
     def sync_en_background(self, eventos: list, audit: dict = None):
         """Sincroniza en segundo plano sin bloquear."""
@@ -167,7 +172,7 @@ class DatabaseService:
         """Worker que hace la sincronización real."""
         try:
             self.guardar_eventos(eventos, audit)
-            self.ultima_sync = datetime.now()
+            self.ultima_sync = ahora_local()
             print(f"✅ Sync completado: {len(eventos)} eventos")
         except Exception as e:
             print(f"❌ Error en sync: {e}")
@@ -202,7 +207,7 @@ class DatabaseService:
         if audit is None:
             audit = {"user_origin": "system", "user_agent": "system"}
 
-        hoy = datetime.now().strftime("%Y-%m-%d")
+        hoy = fecha_hoy_local()
 
         # Determinar pares (source, calendario_id) presentes en este sync.
         sources_in_sync = {e.get("source", "airbnb") for e in eventos}
@@ -405,7 +410,7 @@ class DatabaseService:
                         "ical_uid": ical_uid or existente.get("ical_uid"),
                         "reservation_url": event.get("reservation_url") or existente.get("reservation_url"),
                         "codigo_reserva": event.get("codigo_reserva") or existente.get("codigo_reserva"),
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": ahora_local(),
                     }
                     if not pin_trim_en_curso:
                         campos.update({
@@ -452,7 +457,7 @@ class DatabaseService:
                             "reservation_url": event.get("reservation_url") or existente.get("reservation_url"),
                             "codigo_reserva": codigo,
                             "days": event.get("days"),
-                            "updated_at": datetime.utcnow(),
+                            "updated_at": ahora_local(),
                         }},
                         upsert=False
                     ))
@@ -471,10 +476,10 @@ class DatabaseService:
                             "reservation_url": event.get("reservation_url"),
                             "codigo_reserva": event.get("codigo_reserva"),
                             "days": event.get("days"),
-                            "updated_at": datetime.utcnow(),
+                            "updated_at": ahora_local(),
                             "user_origin": audit.get("user_origin", "system"),
                             "user_agent": audit.get("user_agent", "system")
-                        }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+                        }, "$setOnInsert": {"created_at": ahora_local()}},
                         upsert=True
                     ))
             else:
@@ -492,10 +497,10 @@ class DatabaseService:
                         "reservation_url": event.get("reservation_url"),
                         "codigo_reserva": event.get("codigo_reserva"),
                         "days": event.get("days"),
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": ahora_local(),
                         "user_origin": audit.get("user_origin", "system"),
                         "user_agent": audit.get("user_agent", "system")
-                    }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+                    }, "$setOnInsert": {"created_at": ahora_local()}},
                     upsert=True
                 ))
 
@@ -598,10 +603,10 @@ class DatabaseService:
                             "alojamiento_id": event.get("alojamiento_id") or cid,
                             "event_start": event["start"],
                             "event_end": event["end"],
-                            "updated_at": datetime.utcnow(),
+                            "updated_at": ahora_local(),
                             "user_origin": audit.get("user_origin", "system"),
                             "user_agent": audit.get("user_agent", "system")
-                        }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+                        }, "$setOnInsert": {"created_at": ahora_local()}},
                         upsert=True
                     ))
                 current += timedelta(days=1)
@@ -771,7 +776,7 @@ class DatabaseService:
         """Fuerza sincronización inmediata (bloqueante)."""
         try:
             guardados = self.guardar_eventos(eventos, audit)
-            self.ultima_sync = datetime.now()
+            self.ultima_sync = ahora_local()
             return {"guardados": guardados, "cancelados": 0}
         except Exception as e:
             return {"error": str(e), "guardados": 0, "cancelados": 0}
@@ -867,7 +872,7 @@ class DatabaseService:
             
             codigo_reserva = (datos.get('codigo_reserva') or '').strip()
             if not reserva_id and not codigo_reserva:
-                codigo_reserva = f"RES-{datetime.utcnow().strftime('%Y%m%d%H%M')}"
+                codigo_reserva = f"RES-{ahora_local().strftime('%Y%m%d%H%M')}"
             
             doc = {
                 "event_start": datos['event_start'],
@@ -892,7 +897,7 @@ class DatabaseService:
                 "extra_pago_confirmado": bool(datos.get('extra_pago_confirmado', False)),
                 "comuna": datos.get('comuna', ''),
                 "pais": datos.get('pais', ''),
-                "updated_at": datetime.utcnow(),
+                "updated_at": ahora_local(),
                 "user_origin": audit.get("user_origin", "admin"),
                 "user_agent": audit.get("user_agent", "admin")
             }
@@ -935,7 +940,7 @@ class DatabaseService:
                 success = result.modified_count > 0 or result.matched_count > 0
             else:
                 # Crear nueva
-                doc["created_at"] = datetime.utcnow()
+                doc["created_at"] = ahora_local()
                 result = self.reservas.insert_one(doc)
                 success = result.inserted_id is not None
                 reserva_id = str(result.inserted_id)
@@ -975,8 +980,8 @@ class DatabaseService:
                 "nombre": (nombre or "").strip() or "Huésped",
                 "email": email,
                 "whatsapp": whatsapp,
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
+                "created_at": ahora_local(),
+                "updated_at": ahora_local(),
             }
             r = self.personas.insert_one(doc)
             return str(r.inserted_id)
@@ -993,7 +998,7 @@ class DatabaseService:
         try:
             from bson import ObjectId
             doc = {
-                "fecha": datetime.utcnow(),
+                "fecha": ahora_local(),
                 "valor": valor,
                 "concepto": concepto,
                 "forma_pago": forma_pago or "transferencia",
@@ -1002,8 +1007,8 @@ class DatabaseService:
                 "persona_id": persona_id,
                 "extra_email": (extra_email or "").strip(),
                 "extra_whatsapp": (extra_whatsapp or "").strip(),
-                "created_at": datetime.utcnow(),
-                "updated_at": datetime.utcnow(),
+                "created_at": ahora_local(),
+                "updated_at": ahora_local(),
             }
             r = self.transacciones.insert_one(doc)
             return {"success": True, "id": str(r.inserted_id)}
@@ -1022,7 +1027,7 @@ class DatabaseService:
                 "extra_valor": valor,
                 "extra_concepto": concepto,
                 "extra_pago_confirmado": True,
-                "updated_at": datetime.utcnow()
+                "updated_at": ahora_local()
             }
             if email is not None:
                 update["extra_email"] = (email or "").strip()
@@ -1048,7 +1053,7 @@ class DatabaseService:
                 {"$set": {
                     "extra_valor": 0,
                     "extra_pago_confirmado": False,
-                    "updated_at": datetime.utcnow()
+                    "updated_at": ahora_local()
                 }}
             )
             return {"success": result.matched_count > 0}
@@ -1063,7 +1068,7 @@ class DatabaseService:
             return {"success": False, "error": "No hay conexión a MongoDB"}
         try:
             from bson import ObjectId
-            desde = datetime.utcnow() - timedelta(hours=48)
+            desde = ahora_local() - timedelta(hours=48)
             query = {
                 "forma_pago": "mercadopago",
                 "estado": "pendiente",
@@ -1089,13 +1094,13 @@ class DatabaseService:
                 {"$set": {
                     "estado": "pagado",
                     "mp_payment_id": mp_payment_id or "",
-                    "mp_pagado_at": datetime.utcnow(),
-                    "updated_at": datetime.utcnow(),
+                    "mp_pagado_at": ahora_local(),
+                    "updated_at": ahora_local(),
                 }}
             )
             self.reservas.update_one(
                 {"_id": ObjectId(reserva_id)},
-                {"$set": {"extra_pago_confirmado": True, "updated_at": datetime.utcnow()}}
+                {"$set": {"extra_pago_confirmado": True, "updated_at": ahora_local()}}
             )
             return {"success": True, "reserva_id": reserva_id}
         except Exception as e:
@@ -1116,7 +1121,7 @@ class DatabaseService:
                 "raw_payload": raw_payload,
                 "query_params": dict(query_params) if query_params else {},
                 "headers": dict(headers) if headers else {},
-                "created_at": datetime.utcnow(),
+                "created_at": ahora_local(),
             }
             self.mercadopago_webhooks.insert_one(doc)
             return True
@@ -1138,7 +1143,7 @@ class DatabaseService:
                 "payment_email": (payment.get("payer", {}).get("email") or "") if payment else "",
                 "matched": matched,
                 "error_msg": error_msg,
-                "created_at": datetime.utcnow(),
+                "created_at": ahora_local(),
             }
             self.webhook_logs.insert_one(doc)
             return True
@@ -1183,10 +1188,10 @@ class DatabaseService:
                         **cambios_dia,
                         "event_start": datos['event_start'],
                         "event_end": datos['event_end'],
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": ahora_local(),
                         "user_origin": audit.get("user_origin", "admin"),
                         "user_agent": audit.get("user_agent", "admin")
-                    }, "$setOnInsert": {"created_at": datetime.utcnow()}},
+                    }, "$setOnInsert": {"created_at": ahora_local()}},
                     upsert=True
                 ))
                 current += timedelta(days=1)
@@ -1219,7 +1224,7 @@ class DatabaseService:
                     "estado": "eliminado",
                     "estado_anterior": reserva.get("estado"),
                     "readonly": True,
-                    "updated_at": datetime.utcnow(),
+                    "updated_at": ahora_local(),
                     "user_origin": audit.get("user_origin", "admin"),
                     "user_agent": audit.get("user_agent", "admin")
                 }}
@@ -1235,7 +1240,7 @@ class DatabaseService:
                     {"$set": {
                         "estado": "eliminado",
                         "readonly": True,
-                        "updated_at": datetime.utcnow()
+                        "updated_at": ahora_local()
                     }}
                 )
             
@@ -1268,7 +1273,7 @@ class DatabaseService:
                     "$set": {
                         "estado": estado_anterior,
                         "readonly": False,
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": ahora_local(),
                         "user_origin": audit.get("user_origin", "admin"),
                         "user_agent": audit.get("user_agent", "admin")
                     },
@@ -1286,7 +1291,7 @@ class DatabaseService:
                     {"$set": {
                         "estado": estado_anterior,
                         "readonly": False,
-                        "updated_at": datetime.utcnow()
+                        "updated_at": ahora_local()
                     }}
                 )
             
@@ -1322,7 +1327,7 @@ class DatabaseService:
                     'razon': f"Devolución reserva {reserva.get('codigo_reserva', reserva_id[:8])}",
                     'nombre': reserva.get('nombre_huesped', '') or 'Huésped',
                     'tipo': 'devolucion',
-                    'fecha_pago': datetime.now().strftime("%Y-%m-%d"),
+                    'fecha_pago': fecha_hoy_local(),
                     'valor': total,
                     'descripcion': f"Cancelación reserva {reserva.get('event_start', '')} - {reserva.get('event_end', '')}",
                     'reserva_id': reserva_id,
@@ -1337,7 +1342,7 @@ class DatabaseService:
                 {"$set": {
                     "estado": "cancelado",
                     "readonly": True,
-                    "updated_at": datetime.utcnow(),
+                    "updated_at": ahora_local(),
                     "user_origin": audit.get("user_origin", "admin"),
                     "user_agent": audit.get("user_agent", "admin")
                 }}
@@ -1353,7 +1358,7 @@ class DatabaseService:
                     {"$set": {
                         "estado": "bloqueado",
                         "readonly": True,
-                        "updated_at": datetime.utcnow(),
+                        "updated_at": ahora_local(),
                         "reserva_cancelada": True
                     }}
                 )
@@ -1384,13 +1389,13 @@ class DatabaseService:
             if reserva.get("checkout"):
                 return {"success": False, "error": "Esta reserva ya tiene checkout registrado"}
             
-            hoy = datetime.now().strftime("%Y-%m-%d")
+            hoy = fecha_hoy_local()
             
             result = self.reservas.update_one(
                 {"_id": ObjectId(reserva_id)},
                 {"$set": {
                     "checkout": hoy,
-                    "updated_at": datetime.utcnow(),
+                    "updated_at": ahora_local(),
                     "user_origin": audit.get("user_origin", "admin"),
                     "user_agent": audit.get("user_agent", "admin")
                 }}
@@ -1529,7 +1534,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'consumo'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -1671,7 +1676,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'mensualidad'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -1741,7 +1746,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'combustible'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -1811,7 +1816,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'limpieza'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -1876,7 +1881,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'devolucion'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -1940,7 +1945,7 @@ class DatabaseService:
                 'nombre': gasto.get('nombre', ''),
                 'tipo': gasto.get('tipo', 'consumo'),
                 'fecha_pago': gasto.get('fecha_pago', ''),
-                'fecha_creacion': datetime.utcnow().isoformat(),
+                'fecha_creacion': ahora_local().isoformat(),
                 'valor': gasto.get('valor', 0),
                 'descripcion': gasto.get('descripcion', ''),
                 'whatsapp': gasto.get('whatsapp', ''),
@@ -2006,7 +2011,7 @@ class DatabaseService:
                 'numero_cuenta': proveedor.get('numero_cuenta', ''),
                 'email': proveedor.get('email', ''),
                 'whatsapp': proveedor.get('whatsapp', ''),
-                'fecha_creacion': datetime.utcnow().isoformat()
+                'fecha_creacion': ahora_local().isoformat()
             }
             
             result = self.db.proveedores.insert_one(doc)
@@ -2031,7 +2036,7 @@ class DatabaseService:
                         'tipo': 'otros',
                         'banco': '', 'rut': '', 'tipo_cuenta': '',
                         'numero_cuenta': '', 'email': '', 'whatsapp': '',
-                        'fecha_creacion': datetime.utcnow().isoformat()
+                        'fecha_creacion': ahora_local().isoformat()
                     })
                     print(f"✅ Proveedor '{p['nombre']}' creado")
         except Exception as e:
@@ -2055,7 +2060,7 @@ class DatabaseService:
                         'tipo': p['tipo'],
                         'banco': '', 'rut': '', 'tipo_cuenta': '',
                         'numero_cuenta': '', 'email': '', 'whatsapp': '',
-                        'fecha_creacion': datetime.utcnow().isoformat()
+                        'fecha_creacion': ahora_local().isoformat()
                     })
                     print(f"✅ Proveedor '{p['nombre']}' creado")
         except Exception as e:
@@ -2156,13 +2161,12 @@ class DatabaseService:
             if coll is None:
                 coll = self.db_bci["alias_descripcion"]
                 self.alias_descripcion = coll
-            from datetime import datetime as _dt
             if not val:
                 coll.delete_one({"descripcion": desc})
                 return {"success": True, "descripcion": desc, "alias": "", "categoria": "", "calendario_id": "", "deleted": True}
             coll.update_one(
                 {"descripcion": desc},
-                {"$set": {"descripcion": desc, "alias": val, "categoria": cat, "calendario_id": cid, "updated_at": _dt.now().isoformat()}},
+                {"$set": {"descripcion": desc, "alias": val, "categoria": cat, "calendario_id": cid, "updated_at": ahora_local().isoformat()}},
                 upsert=True,
             )
             return {"success": True, "descripcion": desc, "alias": val, "categoria": cat, "calendario_id": cid}
@@ -2206,7 +2210,7 @@ class DatabaseService:
                     p[:1].upper() + p[1:]
                     for p in alojamiento_id.replace("_", " ").split() if p
                 )
-            ahora = datetime.now().isoformat()
+            ahora = ahora_local().isoformat()
             coll.insert_one({
                 "alojamiento_id": alojamiento_id,
                 "nombre": nombre_aloj,
@@ -2268,16 +2272,15 @@ class DatabaseService:
                 while coll.find_one({"alojamiento_id": aid}):
                     aid = f"{base}_{suffix}"
                     suffix += 1
-            from datetime import datetime as _dt
             campos = {
                 "alojamiento_id": aid,
                 "nombre": nombre,
                 "color": color,
-                "updated_at": _dt.now().isoformat(),
+                "updated_at": ahora_local().isoformat(),
             }
             coll.update_one(
                 {"alojamiento_id": aid},
-                {"$set": campos, "$setOnInsert": {"created_at": _dt.now().isoformat()}},
+                {"$set": campos, "$setOnInsert": {"created_at": ahora_local().isoformat()}},
                 upsert=True,
             )
             return {"success": True, "alojamiento_id": aid,
@@ -2437,7 +2440,6 @@ class DatabaseService:
                 booking_hotel_id = str((previo or {}).get("booking_hotel_id") or "").strip()
             if source != "booking":
                 booking_hotel_id = ""
-            from datetime import datetime as _dt
             campos = {"calendario_id": slug, "nombre": nombre,
                       "source": source, "url": url, "color": color,
                       "imagen": imagen, "thumbnail": thumbnail,
@@ -2445,7 +2447,7 @@ class DatabaseService:
                       "alojamiento_id": alojamiento_id,
                       "booking_closed_es_reserva": flag_booking,
                       "booking_hotel_id": booking_hotel_id,
-                      "updated_at": _dt.now().isoformat()}
+                      "updated_at": ahora_local().isoformat()}
             if logo_bytes:
                 campos["logo_bin"] = Binary(logo_bytes)
                 campos["logo_mime"] = logo_mime or "application/octet-stream"

@@ -35,7 +35,8 @@ def make_svc():
 
 
 def future(days_from_now: int) -> str:
-    return (datetime.now() + timedelta(days=days_from_now)).strftime("%Y-%m-%d")
+    from airbnb_agent.services.time_utils import hoy_local
+    return (hoy_local() + timedelta(days=days_from_now)).isoformat()
 
 
 def setup_mocks(svc, protected_docs):
