@@ -26,12 +26,13 @@ Uso:
 import argparse
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+from airbnb_agent.services.time_utils import ahora_local
 
 env_path = ROOT / ".env"
 if env_path.exists():
@@ -127,8 +128,8 @@ def main():
                 "alojamiento_id": aid,
                 "nombre": nombre,
                 "color": color,
-                "created_at": datetime.utcnow().isoformat(),
-                "updated_at": datetime.utcnow().isoformat(),
+                "created_at": ahora_local().isoformat(),
+                "updated_at": ahora_local().isoformat(),
             })
             print(f"\n🏠 Alojamiento creado: {aid} ({nombre})")
 

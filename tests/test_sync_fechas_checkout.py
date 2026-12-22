@@ -19,7 +19,8 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
 
 def _dia(offset: int) -> str:
-    return (date.today() + timedelta(days=offset)).isoformat()
+    from airbnb_agent.services.time_utils import hoy_local
+    return (hoy_local() + timedelta(days=offset)).isoformat()
 
 
 def _coincide(valor, condicion) -> bool:
@@ -155,6 +156,39 @@ def _reserva_doc(**overrides) -> dict:
 
 
 class TestSyncBookingCheckout:
+    def test_evento_que_termina_manana_en_chile_se_sincroniza(self, monkeypatch):
+        from datetime import datetime as datetime_base, timezone
+        import airbnb_agent.services.database as database_module
+
+        class _RelojServidorUTC(datetime_base):
+            @classmethod
+            def now(cls, tz=None):
+                # 22-dic 02:30 UTC == 21-dic 23:30 en Chile
+                instante = datetime_base(2026, 12, 22, 2, 30, tzinfo=timezone.utc)
+                if tz is None:
+                    return instante.replace(tzinfo=None)
+                return instante.astimezone(tz)
+
+        monkeypatch.setattr(database_module, "datetime", _RelojServidorUTC)
+        # El helper central debe devolver la fecha local de Chile (2026-12-21).
+        monkeypatch.setattr(
+            database_module,
+            "fecha_hoy_local",
+            lambda: "2026-12-21",
+            raising=False,
+        )
+        activo = _booking_event("2026-12-21", "2026-12-22", "hmfd4rscw8@airbnb.com")
+        finalizado = _booking_event("2026-12-20", "2026-12-21", "hmviejo@airbnb.com")
+        svc = _svc()
+
+        svc.guardar_eventos([activo, finalizado], audit={"user_origin": "t", "user_agent": "t"})
+
+        guardado = svc.reservas.find_one({"ical_uid": "hmfd4rscw8@airbnb.com"})
+        assert guardado is not None, "la reserva 21→22 se omitió por usar la fecha UTC"
+        assert guardado["event_start"] == "2026-12-21"
+        assert guardado["event_end"] == "2026-12-22"
+        assert svc.reservas.find_one({"ical_uid": "hmviejo@airbnb.com"}) is None
+
     def test_reserva_que_termina_hoy_no_se_borra_si_booking_ya_no_la_exporta(self):
         actual = _reserva_doc()
         otro_evento = _booking_event(_dia(20), _dia(27), "gaby@booking.com")

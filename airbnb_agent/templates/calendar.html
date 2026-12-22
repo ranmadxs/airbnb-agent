@@ -2115,8 +2115,8 @@
         
         // Calcular estadísticas del mes (ingresos desde API/cache, misma fuente que desempeño)
         function calcularStatsMes(year, month) {
-            const hoy = new Date();
-            hoy.setHours(0, 0, 0, 0);
+            // Fecha local de Chile inyectada por el servidor (no usar UTC del navegador)
+            const hoy = new Date(todayStr + 'T00:00:00');
 
             const inicioMes = new Date(year, month - 1, 1);
             const finMes = new Date(year, month, 0);
@@ -2590,7 +2590,7 @@
             const esDomingo = dow === 0;
             const esPrimerDiaMes = dNum === 1;
             const esUltimoDiaMes = diaMas1.slice(0, 7) !== dia.slice(0, 7);
-            const hoy = formatDate(new Date());
+            const hoy = todayStr;
 
             vis.forEach((ev) => {
                 const esInicio = ev.start === dia;
@@ -2910,7 +2910,7 @@
             });
 
             // Marcar hoy
-            const today = formatDate(new Date());
+            const today = todayStr;
             const todayCell = document.querySelector(`[data-date="${today}"]`);
             if (todayCell) {
                 todayCell.classList.add('today');
@@ -3241,7 +3241,7 @@
             document.getElementById('reserva-start').value = fecha;
             document.getElementById('reserva-end').value = '';
             document.getElementById('reserva-url-link').style.display = 'none';
-            document.getElementById('reserva-codigo').value = 'RES-' + new Date().toISOString().slice(0,10).replace(/-/g,'') + new Date().toTimeString().slice(0,5).replace(':','');
+            document.getElementById('reserva-codigo').value = 'RES-' + todayStr.replace(/-/g,'') + '{{ now_time }}'.replace(':','');
             setExtraConcepto('');
             btnEliminar.style.display = 'none';
             document.getElementById('btn-cancelar-reserva').style.display = 'none';
@@ -3996,7 +3996,7 @@
                 if ([...tipoSel.options].some(o => o.value === gasto.tipo)) tipoSel.value = gasto.tipo;
                 else tipoSel.value = tipoSel.options[0].value;
             }
-            document.getElementById(`${prefijo}-fecha-pago`).value = gasto.fecha_pago || new Date().toISOString().split('T')[0];
+            document.getElementById(`${prefijo}-fecha-pago`).value = gasto.fecha_pago || todayStr;
             document.getElementById(`${prefijo}-valor`).value = gasto.valor || '';
             document.getElementById(`${prefijo}-whatsapp`).value = gasto.whatsapp || '';
             document.getElementById(`${prefijo}-descripcion`).value = gasto.descripcion || '';
@@ -4029,7 +4029,7 @@
             document.getElementById('agua-razon').value = '';
             document.getElementById('agua-nombre').value = '';
             document.getElementById('agua-tipo').value = 'consumo';
-            document.getElementById('agua-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('agua-fecha-pago').value = todayStr;
             document.getElementById('agua-valor').value = '';
             document.getElementById('agua-whatsapp').value = '';
             document.getElementById('agua-descripcion').value = '';
@@ -4254,7 +4254,7 @@
             document.getElementById('internet-razon').value = '';
             document.getElementById('internet-nombre').value = '';
             document.getElementById('internet-tipo').value = 'mensualidad';
-            document.getElementById('internet-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('internet-fecha-pago').value = todayStr;
             document.getElementById('internet-valor').value = '';
             document.getElementById('internet-whatsapp').value = '';
             document.getElementById('internet-descripcion').value = '';
@@ -4440,7 +4440,7 @@
             document.getElementById('gasolina-razon').value = '';
             document.getElementById('gasolina-nombre').value = '';
             document.getElementById('gasolina-tipo').value = 'combustible';
-            document.getElementById('gasolina-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('gasolina-fecha-pago').value = todayStr;
             document.getElementById('gasolina-valor').value = '';
             document.getElementById('gasolina-whatsapp').value = '';
             document.getElementById('gasolina-descripcion').value = '';
@@ -4624,7 +4624,7 @@
             document.getElementById('aseo-razon').value = '';
             document.getElementById('aseo-nombre').value = '';
             document.getElementById('aseo-tipo').value = 'limpieza';
-            document.getElementById('aseo-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('aseo-fecha-pago').value = todayStr;
             document.getElementById('aseo-valor').value = '';
             document.getElementById('aseo-whatsapp').value = '';
             document.getElementById('aseo-descripcion').value = '';
@@ -4803,7 +4803,7 @@
             document.getElementById('otros-razon').value = '';
             document.getElementById('otros-nombre').value = '';
             document.getElementById('otros-tipo').value = 'devolucion';
-            document.getElementById('otros-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('otros-fecha-pago').value = todayStr;
             document.getElementById('otros-valor').value = '';
             document.getElementById('otros-whatsapp').value = '';
             document.getElementById('otros-descripcion').value = '';
@@ -4941,7 +4941,7 @@
             document.getElementById('electricidad-razon').value = '';
             document.getElementById('electricidad-nombre').value = '';
             document.getElementById('electricidad-tipo').value = 'consumo';
-            document.getElementById('electricidad-fecha-pago').value = new Date().toISOString().split('T')[0];
+            document.getElementById('electricidad-fecha-pago').value = todayStr;
             document.getElementById('electricidad-valor').value = '';
             document.getElementById('electricidad-whatsapp').value = '';
             document.getElementById('electricidad-descripcion').value = '';

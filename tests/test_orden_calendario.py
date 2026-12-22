@@ -182,7 +182,7 @@ def test_eventos_finalizados_se_ven_grises_y_opacos():
     idx = html.find("function restaurarPildoras")
     assert idx != -1
     bloque = html[idx:html.find("function marcarDias", idx)]
-    assert "const hoy = formatDate(new Date());" in bloque
+    assert "const hoy = todayStr;" in bloque
     assert "const esFinalizada = (ev.end || '') < hoy;" in bloque
     assert "finalizada: esFinalizada," in bloque
 

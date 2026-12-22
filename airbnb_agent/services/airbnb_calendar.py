@@ -27,13 +27,12 @@ import re
 import unicodedata
 import requests
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 from icalendar import Calendar
 from dotenv import load_dotenv
 
-load_dotenv()
+from .time_utils import TIMEZONE, ZONA_HORARIA, ahora_local, hoy_local
 
-TIMEZONE = os.getenv('TIMEZONE', 'America/Santiago')
+load_dotenv()
 
 
 def _slugify(name: str) -> str:
@@ -189,7 +188,7 @@ class CalendarService:
             self.status = {
                 "global": {
                     "connected": False,
-                    "last_check": datetime.now().isoformat(),
+                    "last_check": ahora_local().isoformat(),
                     "events_count": 0,
                     "calendars_count": 0,
                     "error": "No hay calendarios configurados",
@@ -199,7 +198,7 @@ class CalendarService:
             return None
 
         all_events = []
-        now = datetime.now().isoformat()
+        now = ahora_local().isoformat()
         per_calendar_status = {}
         all_failed = True
         consultados = 0
@@ -259,7 +258,7 @@ class CalendarService:
 
         all_events.sort(key=lambda x: x['start'])
         self.cached_events = all_events
-        self.last_fetch = datetime.now()
+        self.last_fetch = ahora_local()
 
         self.status = {
             "global": {
@@ -294,7 +293,7 @@ class CalendarService:
         if cfg is None or not (cfg.get('url') or '').strip():
             return None
 
-        now = datetime.now().isoformat()
+        now = ahora_local().isoformat()
         events = self._fetch_one(cfg)
         self.status.setdefault('per_calendar', {})[calendario_id] = {
             "connected": events is not None,
@@ -306,7 +305,7 @@ class CalendarService:
             "nombre": cfg.get('nombre', ''),
         }
         if events is not None:
-            self.last_fetch = datetime.now()
+            self.last_fetch = ahora_local()
         return events
 
     def _parse_event(self, component, calendar_cfg: dict) -> dict | None:
@@ -345,7 +344,7 @@ class CalendarService:
         if not isinstance(end_dt, datetime):
             end_dt = datetime.combine(end_dt, datetime.min.time())
 
-        tz_prop = ZoneInfo(TIMEZONE)
+        tz_prop = ZONA_HORARIA
         if start_dt.tzinfo is not None:
             start_dt = start_dt.astimezone(tz_prop)
         if end_dt.tzinfo is not None:
@@ -386,7 +385,7 @@ class CalendarService:
 
         reservas = [e for e in events if e.get('estado') == 'reservado']
 
-        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        today = datetime.combine(hoy_local(), datetime.min.time())
         next_30_days = today + timedelta(days=30)
 
         total_reserved_days = 0

@@ -421,7 +421,7 @@
                 if (checkoutCell) checkoutCell.classList.add('checkout-day');
             });
 
-            const today = formatDate(new Date());
+            const today = todayStr;
             const todayCell = document.querySelector(`[data-date="${today}"]`);
             if (todayCell) todayCell.classList.add('today');
         }
