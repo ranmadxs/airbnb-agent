@@ -241,6 +241,10 @@
                     <span class="widget-value" id="stat-ocupacion">0%</span>
                     <span class="widget-label">Ocupación</span>
                 </div>
+                <div class="stat-widget">
+                    <span class="widget-value" id="stat-clp-hrs">$0,0</span>
+                    <span class="widget-label">CLP/HRS</span>
+                </div>
             </div>
             
             {% endif %}
@@ -1364,6 +1368,7 @@
         const todayStr = '{{ today }}';
         // Ingresos por mes (misma fuente que API desempeño) - key: "year-month"
         let ingresosMesCache = { "{{ current.year }}-{{ current.month }}": {{ ingresos_mes_actual | tojson }} };
+        let statsMesCache = {}; // year-month -> {total_reservas, proximas, ocupacion, clp_hora}
         
         // Estado de navegación - inicia en mes actual.
         // Sin límite de años: las flechas y el selector pueden ir a cualquier año.
@@ -1892,6 +1897,9 @@
                         por_alojamiento: data.ingresos_por_alojamiento || data.ingresos_por_calendario || {}
                     };
                 }
+                if (data.stats) {
+                    statsMesCache[year + '-' + month] = data.stats;
+                }
                 // v3.0.1: Sobrescribir `events` con la respuesta ya filtrada por
                 // el calendario activo. Sin esto, `marcarDias()`/`calcularStatsMes()`
                 // seguían pintando sobre el set completo sin filtrar.
@@ -2124,7 +2132,8 @@
 
             let totalReservas = 0;
             let proximas = 0;
-            let diasOcupados = 0;
+            let ocupacion = 0;
+            let clpHora = 0;
             let ingresoArriendo = 0;
             let ingresoTinaja = 0;
 
@@ -2140,59 +2149,115 @@
             // los pagos no ocupan noches, solo suman a ingresos vía API)
             const reservas = events.filter(e => e.estado === 'reservado' && e.source !== 'arriendo');
 
-            reservas.forEach(event => {
-                const start = new Date(event.start + 'T00:00:00');
-                const end = new Date(event.end + 'T00:00:00');
-                const hasCheckout = event.checkout;
-
-                // Verificar si la reserva toca este mes
-                const tocaMes = start <= finMes && end >= inicioMes;
-
-                if (tocaMes) {
-                    totalReservas++;
-
-                    // Próximas = no han finalizado (no tienen checkout y end > hoy)
-                    if (!hasCheckout && end > hoy) {
-                        proximas++;
-                    }
-
-                    // Calcular días ocupados en ESTE mes (para ocupación %)
-                    const diasTotales = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
-                    const endInclusive = new Date(end.getTime() + 86400000);
-                    const overlapStart = new Date(Math.max(start.getTime(), inicioMes.getTime()));
-                    const overlapEnd = new Date(Math.min(endInclusive.getTime(), finMes.getTime() + 86400000));
-                    const diasEnEsteMes = Math.max(0, Math.ceil((overlapEnd - overlapStart) / (1000 * 60 * 60 * 24)));
-                    diasOcupados += diasEnEsteMes;
-
-                    // Ingresos: solo calcular si no tenemos datos de API
-                    if (!ingresosApi) {
+            const statsApi = statsMesCache[cacheKey];
+            if (statsApi) {
+                // Backend: ocupación real por alojamiento/día y CLP/HRS de hoy
+                totalReservas = Number(statsApi.total_reservas || 0);
+                proximas = Number(statsApi.proximas || 0);
+                ocupacion = Number(statsApi.ocupacion || 0);
+                clpHora = Number(statsApi.clp_hora || 0);
+                if (!ingresosApi) {
+                    reservas.forEach(event => {
+                        const start = new Date(event.start + 'T00:00:00');
+                        const end = new Date(event.end + 'T00:00:00');
+                        if (!(start <= finMes && end >= inicioMes)) return;
+                        const diasTotales = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
+                        const endInclusive = new Date(end.getTime() + 86400000);
+                        const overlapStart = new Date(Math.max(start.getTime(), inicioMes.getTime()));
+                        const overlapEnd = new Date(Math.min(endInclusive.getTime(), finMes.getTime() + 86400000));
+                        const diasEnEsteMes = Math.max(0, Math.ceil((overlapEnd - overlapStart) / (1000 * 60 * 60 * 24)));
                         const proporcion = diasEnEsteMes / diasTotales;
                         ingresoArriendo += Math.round((event.precio || 0) * proporcion);
                         ingresoTinaja += Math.round((event.extra_valor || 0) * proporcion);
-                    }
+                    });
                 }
-            });
-            
-            // Ocupación = días ocupados / días del mes * 100
-            const ocupacion = Math.min(100, Math.round((diasOcupados / diasEnMes) * 100));
-            
+            } else {
+                // Fallback si la respuesta no trae stats (p. ej. caché antigua)
+                const alojamientosActivos = new Set();
+                (alojamientosDisponibles || []).forEach(a => {
+                    const cals = (a._cals || a.calendarios || [])
+                        .map(c => typeof c === 'string' ? c : c.calendario_id);
+                    if (cals.some(cid => calendariosActivos.has(cid))) {
+                        alojamientosActivos.add(a.alojamiento_id);
+                    }
+                });
+                const ocupados = new Set();
+                if (alojamientosActivos.size === 0 && (alojamientosDisponibles || []).length === 0) {
+                    reservas.forEach(ev => {
+                        if (ev.start <= `${year}-${String(month).padStart(2, '0')}-${String(diasEnMes).padStart(2, '0')}`
+                            && ev.end >= `${year}-${String(month).padStart(2, '0')}-01`) {
+                            alojamientosActivos.add(ev.alojamiento_id || ev.calendario_id || '__legacy__');
+                        }
+                    });
+                }
+
+                reservas.forEach(event => {
+                    const start = new Date(event.start + 'T00:00:00');
+                    const end = new Date(event.end + 'T00:00:00');
+                    const hasCheckout = event.checkout;
+                    const tocaMes = start <= finMes && end >= inicioMes;
+
+                    if (tocaMes) {
+                        totalReservas++;
+                        if (!hasCheckout && end > hoy) proximas++;
+
+                        const diasTotales = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
+                        const endInclusive = new Date(end.getTime() + 86400000);
+                        const overlapStart = new Date(Math.max(start.getTime(), inicioMes.getTime()));
+                        const overlapEnd = new Date(Math.min(endInclusive.getTime(), finMes.getTime() + 86400000));
+                        const diasEnEsteMes = Math.max(0, Math.ceil((overlapEnd - overlapStart) / (1000 * 60 * 60 * 24)));
+                        const aid = event.alojamiento_id || event.calendario_id || '__legacy__';
+                        for (let i = 0; i < diasEnEsteMes; i++) {
+                            const d = new Date(overlapStart.getTime() + i * 86400000);
+                            ocupados.add(aid + '|' + formatDate(d));
+                        }
+
+                        if (!ingresosApi) {
+                            const proporcion = diasEnEsteMes / diasTotales;
+                            ingresoArriendo += Math.round((event.precio || 0) * proporcion);
+                            ingresoTinaja += Math.round((event.extra_valor || 0) * proporcion);
+                        }
+                    }
+
+                    // CLP/HRS de hoy: solo reservas activas hoy (día completo, 24 h/día)
+                    if (start <= hoy && hoy <= end) {
+                        const diasTotales = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
+                        const monto = (event.precio || 0) + (event.extra_valor || 0);
+                        clpHora += monto / (diasTotales * 24);
+                    }
+                });
+
+                const capacidad = diasEnMes * alojamientosActivos.size;
+                ocupacion = capacidad > 0
+                    ? Math.min(100, Math.round((ocupados.size / capacidad) * 100))
+                    : 0;
+                clpHora = Math.round(clpHora * 10) / 10;
+            }
+
             // Actualizar widgets de stats
             const statTotal = document.getElementById('stat-total');
             const statProximas = document.getElementById('stat-proximas');
             const statOcupacion = document.getElementById('stat-ocupacion');
-            
+            const statClpHrs = document.getElementById('stat-clp-hrs');
+
             if (statTotal) statTotal.textContent = totalReservas;
             if (statProximas) statProximas.textContent = proximas;
             if (statOcupacion) statOcupacion.textContent = ocupacion + '%';
-            
+            if (statClpHrs) {
+                statClpHrs.textContent = '$' + clpHora.toLocaleString('es-CL', {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1
+                });
+            }
+
             // Actualizar widgets de ingresos
             const incomeArriendo = document.getElementById('income-arriendo');
             const incomeTinaja = document.getElementById('income-tinaja');
             const incomeTotal = document.getElementById('income-total');
-            
+
             if (incomeArriendo) incomeArriendo.textContent = '+$' + ingresoArriendo.toLocaleString('es-CL');
             if (incomeTinaja) incomeTinaja.textContent = '+$' + ingresoTinaja.toLocaleString('es-CL');
-            
+
             // Total de ingresos (arriendo + extras)
             const totalIngresos = ingresoArriendo + ingresoTinaja;
             if (incomeTotal) incomeTotal.textContent = '+$' + totalIngresos.toLocaleString('es-CL');

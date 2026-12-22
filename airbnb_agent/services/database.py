@@ -36,20 +36,23 @@ class DatabaseService:
             self.connect()
     
     def connect(self):
-        """Conecta a MongoDB."""
+        """Conecta a MongoDB (sin ping en cada operación).
+
+        El ping por operación agregaba un round-trip a Atlas en cada consulta.
+        La verificación explícita de conexión se mantiene en `get_status()`;
+        las operaciones normales reutilizan el cliente de PyMongo, que se
+        reconecta solo si es necesario.
+        """
         if not self.uri:
             return False
-        
+        if self.connected and self.client is not None:
+            return True
+
         try:
             from pymongo import MongoClient
-            
+
             if self.client is None:
                 self.client = MongoClient(self.uri, serverSelectionTimeoutMS=2000)
-            
-            # Ping para verificar conexión
-            self.client.admin.command('ping')
-            
-            if self.reservas is None:
                 self.db = self.client["airbnb-db"]
                 self.reservas = self.db["reservas"]
                 self.dias = self.db["dias"]
@@ -700,7 +703,8 @@ class DatabaseService:
             print(f"❌ Error obteniendo eventos: {e}")
             return []
     
-    def obtener_eventos_formato_ical(self, calendario_ids: list = None) -> list:
+    def obtener_eventos_formato_ical(self, calendario_ids: list = None,
+                                     ligero: bool = False) -> list:
         """Obtiene eventos desde MongoDB en formato compatible con iCal/frontend.
 
         Args:
@@ -708,6 +712,9 @@ class DatabaseService:
                             Lista vacía = sin resultados.
                             '__legacy__' en la lista = incluye docs sin calendario_id
                             (útil para mostrar históricos aún no migrados).
+            ligero: True proyecta/serializa solo los campos que necesita el
+                    ranking (menos transferencia desde Atlas). El calendario
+                    sigue usando el formato completo.
         """
         if not self.connect():
             return []
@@ -733,10 +740,45 @@ class DatabaseService:
                 else:
                     query["calendario_id"] = {"$in": calendario_ids}
 
-            cursor = self.reservas.find(query).sort("event_start", 1)
+            if ligero:
+                proyeccion = {
+                    "event_start": 1, "event_end": 1, "summary": 1,
+                    "source": 1, "calendario_id": 1, "alojamiento_id": 1,
+                    "estado": 1, "precio": 1, "extra_valor": 1,
+                    "nombre_huesped": 1,
+                }
+            else:
+                proyeccion = {
+                    "event_start": 1, "event_end": 1, "days": 1, "summary": 1,
+                    "reservation_url": 1, "codigo_reserva": 1, "source": 1,
+                    "calendario_id": 1, "alojamiento_id": 1, "ical_uid": 1,
+                    "estado": 1, "readonly": 1, "checkout": 1, "hora_checkin": 1,
+                    "hora_checkout": 1, "nombre_huesped": 1, "adultos": 1,
+                    "ninos": 1, "mascotas": 1, "notas": 1, "precio": 1,
+                    "extra_concepto": 1, "extra_valor": 1,
+                    "extra_pago_confirmado": 1, "comuna": 1, "pais": 1,
+                }
+            # batch_size alto evita decenas de getMore con latencia Atlas.
+            cursor = self.reservas.find(
+                query, proyeccion, batch_size=1000
+            ).sort("event_start", 1)
             
             eventos = []
             for doc in cursor:
+                if ligero:
+                    eventos.append({
+                        "start": doc.get("event_start"),
+                        "end": doc.get("event_end"),
+                        "summary": doc.get("summary", "Cached"),
+                        "source": doc.get("source", "airbnb"),
+                        "calendario_id": doc.get("calendario_id"),
+                        "alojamiento_id": doc.get("alojamiento_id") or doc.get("calendario_id"),
+                        "estado": doc.get("estado", "bloqueado"),
+                        "precio": doc.get("precio", 0),
+                        "extra_valor": doc.get("extra_valor", 0),
+                        "nombre_huesped": doc.get("nombre_huesped", ""),
+                    })
+                    continue
                 eventos.append({
                     "id": str(doc.get("_id")),
                     "start": doc.get("event_start"),
@@ -1467,6 +1509,67 @@ class DatabaseService:
         except Exception as e:
             print(f"❌ Error obteniendo gastos agregados: {e}")
         return meses
+
+    @staticmethod
+    def _meses_gastos_vacios() -> dict:
+        return {m: {'agua': 0, 'internet': 0, 'gasolina': 0, 'aseo': 0,
+                    'otros': 0, 'electricidad': 0, 'pagado': 0,
+                    'proximos': 0} for m in range(1, 13)}
+
+    def obtener_gastos_detalle_anios(self, years: list) -> dict:
+        """Gastos por mes y por calendario para varios años en una pasada.
+
+        Recorre las 6 colecciones de gastos una sola vez (rango min..max de
+        años) y agrega en memoria:
+          {
+            year: {
+              'por_mes': {1..12: {agua, internet, ..., pagado, proximos}},
+              'por_calendario': {calendario_id|'__legacy__': total_anual}
+            }
+          }
+        Devuelve todos los años pedidos, incluso si no tienen docs.
+        """
+        anios = sorted({int(y) for y in (years or []) if str(y).lstrip('-').isdigit()})
+        if not anios:
+            return {}
+        out = {y: {'por_mes': self._meses_gastos_vacios(), 'por_calendario': {}} for y in anios}
+        if not self.connect():
+            return out
+
+        inicio = f"{anios[0]}-01-01"
+        fin = f"{anios[-1] + 1}-01-01"
+        try:
+            for coll_name, key in [('gastos_agua', 'agua'), ('gastos_internet', 'internet'),
+                                   ('gastos_gasolina', 'gasolina'), ('gastos_aseo', 'aseo'),
+                                   ('gastos_otros', 'otros'), ('gastos_electricidad', 'electricidad')]:
+                coll = self.db[coll_name]
+                cursor = coll.find(
+                    {'fecha_pago': {'$gte': inicio, '$lt': fin}},
+                    {'fecha_pago': 1, 'valor': 1, 'pagado': 1, 'calendario_id': 1},
+                    batch_size=1000,
+                )
+                for doc in cursor:
+                    fp = doc.get('fecha_pago', '') or ''
+                    try:
+                        year_doc = int(fp[:4]) if len(fp) >= 4 else None
+                        mes = int(fp[5:7]) if len(fp) >= 7 else 1
+                    except (ValueError, TypeError):
+                        continue
+                    if year_doc not in out or not (1 <= mes <= 12):
+                        continue
+                    val = doc.get('valor', 0) or 0
+                    slot = out[year_doc]['por_mes'][mes]
+                    slot[key] += val
+                    if doc.get('pagado', True):
+                        slot['pagado'] += val
+                    else:
+                        slot['proximos'] += val
+                    cid = (doc.get('calendario_id') or '').strip() or '__legacy__'
+                    por_cal = out[year_doc]['por_calendario']
+                    por_cal[cid] = por_cal.get(cid, 0) + val
+        except Exception as e:
+            print(f"❌ Error obteniendo detalle de gastos: {e}")
+        return out
     
     def obtener_gastos_mes(self, year: int, month: int, calendario_ids: list = None) -> dict:
         """Obtiene todos los gastos del mes en un solo llamado. Retorna dict con agua, internet, gasolina, aseo, otros, electricidad."""
@@ -2508,6 +2611,82 @@ class DatabaseService:
             print(f"❌ Error eliminando calendario: {e}")
             return False
 
+    def _pagos_arriendo_a_eventos(self, cursor, alias_map: dict) -> list:
+        """Convierte docs BCI con alias de arriendo en eventos de calendario."""
+        pagos = []
+        for doc in cursor:
+            desc_raw = (doc.get('descripcion', '') or '').strip()
+            entry = alias_map.get(desc_raw) or {}
+            if isinstance(entry, str):
+                entry = {"alias": entry, "categoria": "", "calendario_id": ""}
+            if not entry.get("alias"):
+                continue
+            if (entry.get("categoria") or "") != "arriendo":
+                continue
+            cid = (entry.get("calendario_id") or "").strip()
+            if not cid:
+                continue
+            try:
+                abono = float(doc.get('abono', 0.0) or 0.0)
+            except Exception:
+                abono = 0.0
+            if abono <= 0:
+                continue
+            fecha_raw = (doc.get('fecha', '') or '').strip()
+            try:
+                dd, mm, yyyy = fecha_raw.split('-')
+                fecha_iso = f"{int(yyyy):04d}-{int(mm):02d}-{int(dd):02d}"
+            except Exception:
+                continue
+            alias = entry.get("alias", "")
+            pagos.append({
+                "id": f"arriendo-{doc.get('trx_key') or doc.get('_id')}",
+                "start": fecha_iso,
+                "end": fecha_iso,
+                "days": 1,
+                "summary": f"Pago arriendo {alias}",
+                "source": "arriendo",
+                "calendario_id": cid,
+                "estado": "reservado",
+                "readonly": True,
+                "tipo": "pago_arriendo",
+                "precio": round(abono),
+                "extra_valor": 0,
+                "alias": alias,
+                "descripcion": desc_raw,
+                "abono": abono,
+                "fecha_pago": fecha_iso,
+                "trx_key": doc.get('trx_key', ''),
+            })
+        return pagos
+
+    def _alias_map_seguro(self) -> dict:
+        try:
+            return self.obtener_alias_map()
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _descripciones_arriendo(alias_map: dict) -> list:
+        """Descripciones con alias de arriendo y calendario asignado.
+
+        Precargar BCI completo para filtrar en Python transfería miles de
+        documentos (la parte más lenta del ranking). Filtrando por estas
+        descripciones en Mongo solo viajan las transacciones de arriendo.
+        """
+        descs = []
+        for desc, entry in (alias_map or {}).items():
+            if isinstance(entry, str):
+                entry = {"alias": entry, "categoria": "", "calendario_id": ""}
+            if not entry.get("alias"):
+                continue
+            if (entry.get("categoria") or "") != "arriendo":
+                continue
+            if not (entry.get("calendario_id") or "").strip():
+                continue
+            descs.append(desc)
+        return descs
+
     def obtener_pagos_arriendo_mes(self, year: int, month: int) -> list:
         """Deriva eventos de calendario desde transacciones BCI con alias categoria==arriendo.
 
@@ -2522,61 +2701,71 @@ class DatabaseService:
         if self.transacciones_bci is None:
             return []
         try:
+            alias_map = self._alias_map_seguro()
+            descs = self._descripciones_arriendo(alias_map)
+            if not descs:
+                return []
             mes_str = str(month).zfill(2)
             regex = f"^(.{{2}})-{mes_str}-{year}$"
-            cursor = self.transacciones_bci.find({
-                'fecha': {'$regex': regex}
-            }).sort('fecha', 1)
-            try:
-                alias_map = self.obtener_alias_map()
-            except Exception:
-                alias_map = {}
-            pagos = []
-            for doc in cursor:
-                desc_raw = (doc.get('descripcion', '') or '').strip()
-                entry = alias_map.get(desc_raw) or {}
-                if isinstance(entry, str):
-                    entry = {"alias": entry, "categoria": "", "calendario_id": ""}
-                if not entry.get("alias"):
-                    continue
-                if (entry.get("categoria") or "") != "arriendo":
-                    continue
-                cid = (entry.get("calendario_id") or "").strip()
-                if not cid:
-                    continue
-                try:
-                    abono = float(doc.get('abono', 0.0) or 0.0)
-                except Exception:
-                    abono = 0.0
-                if abono <= 0:
-                    continue
-                fecha_raw = (doc.get('fecha', '') or '').strip()
-                try:
-                    dd, mm, yyyy = fecha_raw.split('-')
-                    fecha_iso = f"{int(yyyy):04d}-{int(mm):02d}-{int(dd):02d}"
-                except Exception:
-                    continue
-                alias = entry.get("alias", "")
-                pagos.append({
-                    "id": f"arriendo-{doc.get('trx_key') or doc.get('_id')}",
-                    "start": fecha_iso,
-                    "end": fecha_iso,
-                    "days": 1,
-                    "summary": f"Pago arriendo {alias}",
-                    "source": "arriendo",
-                    "calendario_id": cid,
-                    "estado": "reservado",
-                    "readonly": True,
-                    "tipo": "pago_arriendo",
-                    "precio": round(abono),
-                    "extra_valor": 0,
-                    "alias": alias,
-                    "descripcion": desc_raw,
-                    "abono": abono,
-                    "fecha_pago": fecha_iso,
-                    "trx_key": doc.get('trx_key', ''),
-                })
-            return pagos
+            cursor = self.transacciones_bci.find(
+                {'fecha': {'$regex': regex}, 'descripcion': {'$in': descs}},
+                {'fecha': 1, 'descripcion': 1, 'abono': 1, 'trx_key': 1},
+                batch_size=1000,
+            ).sort('fecha', 1)
+            return self._pagos_arriendo_a_eventos(cursor, alias_map)
+        except Exception as e:
+            print(f"❌ Error obteniendo pagos arriendo: {e}")
+            return []
+
+    def obtener_pagos_arriendo_anio(self, year: int) -> list:
+        """Pagos de arriendo de un año completo en una sola lectura BCI.
+
+        Antes se hacían 12 queries (una por mes) y se recargaba 12 veces el
+        mapa de alias. Ahora: 1 query de transacciones + 1 lectura de alias.
+        """
+        if not self.connect():
+            return []
+        if self.transacciones_bci is None:
+            return []
+        try:
+            if not str(year).lstrip('-').isdigit():
+                return []
+            alias_map = self._alias_map_seguro()
+            descs = self._descripciones_arriendo(alias_map)
+            if not descs:
+                return []
+            regex = f"^\\d{{2}}-\\d{{2}}-{int(year):04d}$"
+            cursor = self.transacciones_bci.find(
+                {'fecha': {'$regex': regex}, 'descripcion': {'$in': descs}},
+                {'fecha': 1, 'descripcion': 1, 'abono': 1, 'trx_key': 1},
+                batch_size=1000,
+            ).sort('fecha', 1)
+            return self._pagos_arriendo_a_eventos(cursor, alias_map)
+        except Exception as e:
+            print(f"❌ Error obteniendo pagos arriendo del año: {e}")
+            return []
+
+    def obtener_pagos_arriendo_todos(self) -> list:
+        """Pagos de arriendo de todos los años en una sola lectura BCI.
+
+        Usado por el ranking global para no repetir 12 queries por cada año.
+        """
+        if not self.connect():
+            return []
+        if self.transacciones_bci is None:
+            return []
+        try:
+            alias_map = self._alias_map_seguro()
+            descs = self._descripciones_arriendo(alias_map)
+            if not descs:
+                return []
+            cursor = self.transacciones_bci.find(
+                {'fecha': {'$regex': r'^\d{2}-\d{2}-\d{4}$'},
+                 'descripcion': {'$in': descs}},
+                {'fecha': 1, 'descripcion': 1, 'abono': 1, 'trx_key': 1},
+                batch_size=1000,
+            ).sort('fecha', 1)
+            return self._pagos_arriendo_a_eventos(cursor, alias_map)
         except Exception as e:
             print(f"❌ Error obteniendo pagos arriendo: {e}")
             return []

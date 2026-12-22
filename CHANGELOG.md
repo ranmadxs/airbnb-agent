@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.15.0] - 2026-12-22
+### Added
+- **Ranking · resumen de totales:** a la derecha del subtítulo **Alojamientos** se muestra `Bruto − Gastos = Neto` con los totales de todos los alojamientos (antes del top 15), en verde/rojo/azul, tanto en la pestaña **Anual** como **Global**.
+- **Calendario · widget CLP/HRS:** nuevo cuarto widget a la derecha de **Ocupación** con el valor por hora de las reservas activas de hoy (`precio + extra_valor` / horas totales, con día completo = 24 h y 1 decimal). Respeta el filtro de alojamientos, muestra `$0,0` si hoy no hay reservas y se recalcula al cambiar mes/filtro.
+
+### Fixed
+- **Calendario · ocupación:** ahora mide días-alojamiento únicos ocupados sobre `días del mes × alojamientos activos`, deduplicando canales/reservas del mismo alojamiento el mismo día y sin inflar por canal ni quedar pegado en 100%. Se recalcula según el mes y filtro activo.
+
+### Changed
+- **Rendimiento `/ranking`:** se eliminó el ping a MongoDB en cada operación; los pagos de arriendo se leen en una sola pasada (por año o todos los años) filtrando por descripciones con alias de arriendo; los gastos se agregan en una pasada por año/global; los metadatos de calendarios/alojamientos se cachean por request; el ranking usa proyección ligera de eventos y el frontend pide `/api/calendarios` y `/api/ranking` en paralelo y cachea respuestas anual/global.
+- Resultado local: `/api/ranking` pasó de ~18,6 s a ~1,7 s y `/api/ranking-global` de >60 s (timeout) a ~1,5 s, manteniendo los mismos resultados.
+
 ## [3.14.3] - 2026-12-21
 ### Fixed
 - Zona horaria Chile: se agregó el helper central `airbnb_agent/services/time_utils.py` (`America/Santiago` vía `TIMEZONE`) y se reemplazó la hora del servidor/navegador por la fecha local de Chile en sincronización, estadísticas, gastos, checkouts, códigos de reserva, valores por defecto del frontend y countdown de tinaja.
