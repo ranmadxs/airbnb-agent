@@ -1,5 +1,9 @@
 # Changelog
 
+## [3.14.2] - 2026-12-21
+### Fixed
+- Rendimiento: `listar_calendarios()` ya no descarga los logos binarios (`logo_bin`) de MongoDB en cada request. Ahora el listado solo consulta metadatos y calcula `tiene_logo` en la base de datos; antes cada request no estático tardaba ~24s y el sitio quedaba cargando.
+
 ## [3.14.1] - 2026-12-20
 ### Fixed
 - Calendario: las franjas de reserva ahora solo tienen puntas redondeadas en el check-in y checkout reales. Si la reserva continúa en otra semana (domingo → lunes) o en otro mes, el tramo termina recto hasta el borde del día y el siguiente comienza recto; antes ambos bordes quedaban redondeados y se veían como reservas separadas.

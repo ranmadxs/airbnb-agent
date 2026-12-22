@@ -245,16 +245,41 @@ def test_guardar_calendario_con_logo_binario(monkeypatch):
     assert guardado["logo_mime"] == "image/png"
 
 
+def test_listar_calendarios_no_transfiere_logo_bin(monkeypatch):
+    """Los logos binarios no deben viajar en cada listado de calendarios.
+
+    `listar_calendarios()` se ejecuta en cada request (before_request); si
+    trae `logo_bin` completo, cada request tarda ~24s contra MongoDB.
+    """
+    svc = make_svc(monkeypatch)
+    cursor = MagicMock()
+    cursor.sort.return_value = [
+        {"_id": "x", "calendario_id": "con_logo", "nombre": "Con Logo",
+         "source": "airbnb", "url": "", "color": "", "tiene_logo": True},
+        {"_id": "y", "calendario_id": "sin_logo", "nombre": "Sin Logo",
+         "source": "airbnb", "url": "", "color": "", "tiene_logo": False},
+    ]
+    svc.calendarios.find.return_value = cursor
+    cals = {c["calendario_id"]: c for c in svc.listar_calendarios()}
+
+    args, _ = svc.calendarios.find.call_args
+    proyeccion = args[1] if len(args) > 1 else {}
+    assert "logo_bin" not in proyeccion
+    assert "$logo_bin" in str(proyeccion.get("tiene_logo", ""))
+    assert cals["con_logo"]["tiene_logo"] is True
+    assert cals["sin_logo"]["tiene_logo"] is False
+    assert "logo_bin" not in cals["con_logo"]
+
+
 def test_listar_calendarios_con_tiene_logo(monkeypatch):
-    from bson import Binary
     svc = make_svc(monkeypatch)
     cursor = MagicMock()
     cursor.sort.return_value = [
         {"_id": "x", "calendario_id": "con_logo", "nombre": "Con Logo",
          "source": "airbnb", "url": "", "color": "",
-         "logo_bin": Binary(b"\x89PNG"), "logo_mime": "image/png"},
+         "tiene_logo": True, "logo_mime": "image/png"},
         {"_id": "y", "calendario_id": "sin_logo", "nombre": "Sin Logo",
-         "source": "airbnb", "url": "", "color": ""},
+         "source": "airbnb", "url": "", "color": "", "tiene_logo": False},
     ]
     svc.calendarios.find.return_value = cursor
     cals = {c["calendario_id"]: c for c in svc.listar_calendarios()}

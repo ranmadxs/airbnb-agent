@@ -2324,8 +2324,31 @@ class DatabaseService:
             if coll is None:
                 coll = self.db["calendarios"]
                 self.calendarios = coll
+            # Los logos de admin se guardan como binario en MongoDB y pueden
+            # pesar hasta 2 MB. No traer `logo_bin` en cada listado (se llama
+            # en before_request de cada request): solo calcular si existe.
+            proyeccion = {
+                "calendario_id": 1,
+                "nombre": 1,
+                "source": 1,
+                "url": 1,
+                "color": 1,
+                "imagen": 1,
+                "thumbnail": 1,
+                "logo": 1,
+                "alojamiento_id": 1,
+                "booking_closed_es_reserva": 1,
+                "booking_hotel_id": 1,
+                "tiene_logo": {
+                    "$cond": [
+                        {"$eq": [{"$type": "$logo_bin"}, "binData"]},
+                        {"$gt": [{"$binarySize": "$logo_bin"}, 0]},
+                        False,
+                    ]
+                },
+            }
             out = []
-            for doc in coll.find({}).sort("nombre", 1):
+            for doc in coll.find({}, proyeccion).sort("nombre", 1):
                 cid = doc.get("calendario_id", "")
                 out.append({
                     "id": str(doc.get("_id")),
@@ -2337,7 +2360,7 @@ class DatabaseService:
                     "imagen": doc.get("imagen", ""),
                     "thumbnail": doc.get("thumbnail", ""),
                     "logo": doc.get("logo", ""),
-                    "tiene_logo": bool(doc.get("logo_bin")),
+                    "tiene_logo": bool(doc.get("tiene_logo")),
                     "alojamiento_id": doc.get("alojamiento_id") or cid,
                     "booking_closed_es_reserva": bool(doc.get("booking_closed_es_reserva")),
                     "booking_hotel_id": str(doc.get("booking_hotel_id") or "").strip(),
