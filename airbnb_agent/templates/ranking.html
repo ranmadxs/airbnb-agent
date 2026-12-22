@@ -20,6 +20,9 @@
         .ranking-year span { font-weight: 700; min-width: 60px; text-align: center; }
         .ranking-card { background: white; border-radius: 16px; padding: 20px; box-shadow: 0 2px 16px rgba(0,0,0,0.08); margin-bottom: 20px; }
         .ranking-card h3 { margin: 0 0 12px 0; }
+        .ranking-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+        .ranking-card-header h3 { margin: 0; }
+        .ranking-totales { font-size: 0.85em; white-space: nowrap; }
         .ranking-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f3f4f6; }
         .ranking-row:last-child { border-bottom: none; }
         .ranking-row-link { color: inherit; text-decoration: none; padding-left: 8px; padding-right: 8px; border-radius: 10px; transition: background 0.15s ease; }
@@ -80,7 +83,7 @@
             <span class="ranking-loading-text">Cargando ranking...</span>
         </div>
         <div class="ranking-card"><h3>Meses</h3><div id="ranking-meses"></div></div>
-        <div class="ranking-card"><h3>Alojamientos</h3><div id="ranking-calendarios"></div></div>
+        <div class="ranking-card"><div class="ranking-card-header"><h3>Alojamientos</h3><div class="ranking-totales" id="ranking-totales-anual"></div></div><div id="ranking-calendarios"></div></div>
         <div class="ranking-card"><h3>Clientes <span id="clientes-year">{{ current_year }}</span></h3><div id="ranking-clientes"></div></div>
     </div>
     <div class="ranking-panel" id="panel-global">
@@ -89,22 +92,27 @@
             <span class="ranking-loading-text">Cargando ranking...</span>
         </div>
         <div class="ranking-card"><h3>Top 10 meses</h3><div id="ranking-global-meses"></div></div>
-        <div class="ranking-card"><h3>Alojamientos</h3><div id="ranking-global-est"></div></div>
+        <div class="ranking-card"><div class="ranking-card-header"><h3>Alojamientos</h3><div class="ranking-totales" id="ranking-totales-global"></div></div><div id="ranking-global-est"></div></div>
     </div>
 </div>
 <script>
 let rankingYear = {{ current_year }};
 const STATIC_BASE = "{{ url_for('static', filename='') }}".replace(/\/$/, '');
 let calLogos = {};
-async function loadCalLogos(){
-    try {
-        const res = await fetch('/api/calendarios', {credentials:'include'});
-        const d = await res.json();
-        (d.configured || []).forEach(c => {
-            const img = c.logo_url || (c.thumbnail ? `${STATIC_BASE}/${c.thumbnail}` : '');
-            calLogos[c.calendario_id] = {img, color: c.color || '#9ca3af', nombre: c.nombre || c.calendario_id};
-        });
-    } catch(e) {}
+let calLogosPromise = null;
+function loadCalLogos(){
+    if (calLogosPromise) return calLogosPromise;
+    calLogosPromise = (async () => {
+        try {
+            const res = await fetch('/api/calendarios', {credentials:'include'});
+            const d = await res.json();
+            (d.configured || []).forEach(c => {
+                const img = c.logo_url || (c.thumbnail ? `${STATIC_BASE}/${c.thumbnail}` : '');
+                calLogos[c.calendario_id] = {img, color: c.color || '#9ca3af', nombre: c.nombre || c.calendario_id};
+            });
+        } catch(e) {}
+    })();
+    return calLogosPromise;
 }
 function logoImg(cid, cls){
     const c = calLogos[cid || ''] || {};
@@ -137,38 +145,103 @@ function rowTopHtml(nombreHtml, vals, i){
 function rowVals(ingresos, gastos, neto){
     return `<span class="v-ing">${fmt(ingresos)}</span> - <span class="v-gas">${fmt(gastos)}</span> = <span class="v-neto">${fmt(neto)}</span>`;
 }
-async function loadAnual(){
-    const loading = document.getElementById('ranking-loading');
-    if (loading) loading.classList.remove('hidden');
-    const res = await fetch(`/api/ranking?year=${rankingYear}`, {credentials:'include'});
-    if(res.status===401){ window.location.href='/login?next='+encodeURIComponent('/ranking'); return; }
-    const d = await res.json();
-    if (loading) loading.classList.add('hidden');
+function renderTotalesAlojamientos(elId, totales){
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!totales || typeof totales !== 'object') { el.innerHTML = ''; return; }
+    const bruto = Number(totales.bruto) || 0;
+    const gastos = Number(totales.gastos) || 0;
+    const neto = (totales.neto !== undefined && totales.neto !== null)
+        ? Number(totales.neto) || 0
+        : bruto - gastos;
+    el.innerHTML = rowVals(bruto, gastos, neto);
+}
+const rankingCache = new Map();
+let anualSeq = 0;
+function renderAnual(d){
+    if (!d) return;
     document.getElementById('year-label').textContent = d.year;
     document.getElementById('clientes-year').textContent = d.year;
     const meses = document.getElementById('ranking-meses');
     meses.innerHTML = (d.meses_top||[]).map((m,i)=>rowTopMes(m, i)).join('') || '<div class="ranking-empty">Sin datos</div>';
     document.getElementById('ranking-calendarios').innerHTML = (d.calendarios_top||[]).map((c,i)=>rowTopHtml(`${logoImg(c.calendario_id, 'cal-logo')} ${esc(c.nombre)}`, rowVals(c.ingresos, c.gastos, c.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
+    renderTotalesAlojamientos('ranking-totales-anual', d.totales_alojamientos);
     document.getElementById('ranking-clientes').innerHTML = (d.clientes_top||[]).map((c,i)=>{
         const widgets = (c.reservas||[]).map(fechaWidget).join('');
         return `<div class="ranking-row">${posHtml(i)}<div class="ranking-info"><span class="ranking-name">${esc(c.cliente)}</span><span class="ranking-vals"><span class="v-ing">${fmt(c.arriendo)}</span> + ${fmt(c.extras)} = <span class="v-neto">${fmt(c.ingresos)}</span></span><div class="client-widgets">${widgets}</div></div></div>`;
     }).join('') || '<div class="ranking-empty">Sin datos</div>';
 }
-async function loadGlobal(){
-    const loading = document.getElementById('ranking-loading-global');
+async function loadAnual(){
+    const loading = document.getElementById('ranking-loading');
+    const seq = ++anualSeq;
+    const year = rankingYear;
+    if (rankingCache.has(year)) {
+        renderAnual(rankingCache.get(year));
+        if (loading) loading.classList.add('hidden');
+        return;
+    }
     if (loading) loading.classList.remove('hidden');
-    const res = await fetch('/api/ranking-global', {credentials:'include'});
-    if(res.status===401){ return; }
-    const d = await res.json();
-    if (loading) loading.classList.add('hidden');
+    try {
+        // Logos y ranking se piden en paralelo; se renderiza cuando ambos están listos.
+        const [, res] = await Promise.all([
+            loadCalLogos(),
+            fetch(`/api/ranking?year=${year}`, {credentials:'include'})
+        ]);
+        if(res.status===401){ window.location.href='/login?next='+encodeURIComponent('/ranking'); return; }
+        const d = await res.json();
+        if (seq !== anualSeq || year !== rankingYear) return;
+        rankingCache.set(year, d);
+        renderAnual(d);
+    } catch(e) {
+        console.error('Error cargando ranking anual:', e);
+    } finally {
+        if (seq === anualSeq && loading) loading.classList.add('hidden');
+    }
+}
+let globalData = null;
+let globalPromise = null;
+function renderGlobal(d){
+    if (!d) return;
     document.getElementById('ranking-global-meses').innerHTML = (d.meses_top||[]).map((m,i)=>rowTopMes(m, i)).join('') || '<div class="ranking-empty">Sin datos</div>';
     document.getElementById('ranking-global-est').innerHTML = (d.establecimientos_top||[]).map((c,i)=>rowTopHtml(`${logoImg(c.calendario_id, 'cal-logo')} ${esc(c.nombre)}`, rowVals(c.ingresos, c.gastos, c.neto), i)).join('') || '<div class="ranking-empty">Sin datos</div>';
+    renderTotalesAlojamientos('ranking-totales-global', d.totales_alojamientos);
+}
+async function loadGlobal(){
+    const loading = document.getElementById('ranking-loading-global');
+    if (globalData) {
+        renderGlobal(globalData);
+        if (loading) loading.classList.add('hidden');
+        return;
+    }
+    if (loading) loading.classList.remove('hidden');
+    if (!globalPromise) {
+        globalPromise = (async () => {
+            const [, res] = await Promise.all([
+                loadCalLogos(),
+                fetch('/api/ranking-global', {credentials:'include'})
+            ]);
+            if(res.status===401){ return null; }
+            return res.json();
+        })();
+    }
+    try {
+        const d = await globalPromise;
+        if (d) {
+            globalData = d;
+            renderGlobal(d);
+        }
+    } catch(e) {
+        console.error('Error cargando ranking global:', e);
+    } finally {
+        globalPromise = null;
+        if (loading) loading.classList.add('hidden');
+    }
 }
 document.getElementById('year-prev').onclick = ()=>{ rankingYear--; loadAnual(); };
 document.getElementById('year-next').onclick = ()=>{ rankingYear++; loadAnual(); };
 document.getElementById('tab-anual').onclick = ()=>{ document.getElementById('tab-anual').classList.add('active'); document.getElementById('tab-global').classList.remove('active'); document.getElementById('panel-anual').classList.add('active'); document.getElementById('panel-global').classList.remove('active'); };
 document.getElementById('tab-global').onclick = ()=>{ document.getElementById('tab-global').classList.add('active'); document.getElementById('tab-anual').classList.remove('active'); document.getElementById('panel-global').classList.add('active'); document.getElementById('panel-anual').classList.remove('active'); loadGlobal(); };
-loadCalLogos().finally(loadAnual);
+loadAnual();
 </script>
 </body>
 </html>

@@ -11,7 +11,7 @@ from pathlib import Path
 from datetime import date, datetime, time as dt_time, timedelta
 from functools import wraps
 from urllib.parse import urlencode
-from flask import Flask, render_template, jsonify, request, session, redirect, url_for
+from flask import Flask, g, has_request_context, render_template, jsonify, request, session, redirect, url_for
 from dotenv import load_dotenv
 
 from .services.airbnb_calendar import airbnb_service, _slugify
@@ -218,7 +218,14 @@ def obtener_todos_calendarios() -> list:
     idempotente marcado con `dinamico=True`) para que fetch, validación,
     filtros e ingresos los vean igual que a los de .env. Si un slug dinámico
     colisiona con uno de .env, se le agrega sufijo.
+
+    Cachea el resultado por request (`flask.g`) para no volver a consultar la
+    colección de calendarios en cada helper del ranking.
     """
+    if has_request_context():
+        cached = getattr(g, '_todos_calendarios_cache', None)
+        if cached is not None:
+            return cached
     base = [c for c in airbnb_service.calendars if not c.get('dinamico')]
     dinamicos = []
     try:
@@ -248,7 +255,20 @@ def obtener_todos_calendarios() -> list:
         c['alojamiento_id'] = (c.get('alojamiento_id') or c.get('calendario_id') or '').strip()
         c['booking_closed_es_reserva'] = bool(c.get('booking_closed_es_reserva'))
         c['booking_hotel_id'] = str(c.get('booking_hotel_id') or '').strip()
+    if has_request_context():
+        g._todos_calendarios_cache = airbnb_service.calendars
     return airbnb_service.calendars
+
+
+def _invalidar_cache_metadatos():
+    """Limpia cachés por request de calendarios/alojamientos tras mutaciones."""
+    if not has_request_context():
+        return
+    for attr in ('_todos_calendarios_cache', '_todos_alojamientos_cache'):
+        try:
+            delattr(g, attr)
+        except Exception:
+            pass
 
 
 def _booking_reservations_url(hotel_id: str, checkin: str) -> str:
@@ -341,7 +361,13 @@ def obtener_todos_alojamientos() -> list:
     del alojamiento sale de la colección `alojamientos`; si no existe el doc
     (p. ej. calendarios de .env), se usa un nombre estable derivado del
     alojamiento_id — jamás el nombre actual de un calendario.
+    Cachea por request para que ranking/desempeño no consulten la colección
+    de alojamientos más de una vez.
     """
+    if has_request_context():
+        cached = getattr(g, '_todos_alojamientos_cache', None)
+        if cached is not None:
+            return cached
     calendarios = obtener_todos_calendarios()
     try:
         fn = getattr(db_service, 'listar_alojamientos', None)
@@ -398,6 +424,8 @@ def obtener_todos_alojamientos() -> list:
             a['nombre'] = _nombre_desde_alojamiento_id(a['alojamiento_id'])
     salida = [a for a in por_id.values() if a['nombre'] and a['calendarios']]
     salida.sort(key=lambda a: a['nombre'].lower())
+    if has_request_context():
+        g._todos_alojamientos_cache = salida
     return salida
 
 
@@ -595,6 +623,120 @@ def _calcular_ingresos_por_alojamiento(all_events: list, year: int, month: int) 
     )
 
 
+def _alojamientos_activos_para_filtro(calendario_ids: list = None) -> set:
+    """IDs de alojamientos físicos activos según el filtro de calendarios.
+
+    El filtro agrupa por alojamiento, aunque un alojamiento tenga varios
+    calendarios/canales (Airbnb + Booking). La ocupación se mide por
+    alojamiento físico, no por canal.
+    """
+    try:
+        calendarios = obtener_todos_calendarios()
+    except Exception:
+        calendarios = []
+    if calendario_ids is not None:
+        ids = set(calendario_ids)
+        calendarios = [c for c in calendarios
+                       if (c.get('calendario_id') or '') in ids]
+    activos = set()
+    for c in calendarios or []:
+        aid = _alojamiento_id_calendario(c)
+        if aid:
+            activos.add(aid)
+    return activos
+
+
+def _calcular_estadisticas_mes(all_events: list, year: int, month: int,
+                               calendario_ids: list = None) -> dict:
+    """Calcula stats de los widgets del calendario (backend, testeable).
+
+    - total_reservas: reservas activas que tocan el mes.
+    - proximas: reservas que tocan el mes, sin checkout y con fin futuro.
+    - ocupacion: días-alojamiento únicos ocupados / (días del mes ×
+      alojamientos activos) × 100. Deduplica canales/reservas del mismo
+      alojamiento el mismo día.
+    - clp_hora: suma del valor por hora (total estadía / 24 h por día) de
+      las reservas activas HOY, incluyendo extras. 0 si no hay reservas hoy.
+    """
+    inicio_mes = date(year, month, 1)
+    fin_mes = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+    dias_en_mes = (fin_mes - inicio_mes).days
+    hoy = _hoy_local()
+
+    ids_filtro = set(calendario_ids) if calendario_ids is not None else None
+
+    def _pertenece_al_filtro(ev: dict) -> bool:
+        if ids_filtro is None:
+            return True
+        return (ev.get('calendario_id') or '__legacy__') in ids_filtro
+
+    total_reservas = 0
+    proximas = 0
+    ocupados = set()
+    clp_hora = 0.0
+
+    for ev in all_events or []:
+        if not isinstance(ev, dict):
+            continue
+        if not _pertenece_al_filtro(ev):
+            continue
+        if ev.get('estado') != 'reservado' or ev.get('source') == 'arriendo':
+            continue
+        try:
+            ev_start = date.fromisoformat(ev.get('start', ''))
+            ev_end = date.fromisoformat(ev.get('end', ''))
+        except Exception:
+            continue
+
+        toca_mes = ev_start < fin_mes and ev_end >= inicio_mes
+        if toca_mes:
+            total_reservas += 1
+            if not ev.get('checkout') and ev_end > hoy:
+                proximas += 1
+
+            aid = (ev.get('alojamiento_id') or ev.get('calendario_id')
+                   or '__legacy__')
+            ini = max(ev_start, inicio_mes)
+            fin = min(ev_end + timedelta(days=1), fin_mes)
+            dia = ini
+            while dia < fin:
+                ocupados.add((aid, dia))
+                dia += timedelta(days=1)
+
+        # CLP/HRS de hoy: día completo 24 h por día de estadía (end inclusivo)
+        if ev_start <= hoy <= ev_end:
+            dias_totales = max(1, (ev_end - ev_start).days + 1)
+            horas_totales = dias_totales * 24
+            monto = float(ev.get('precio') or 0) + float(ev.get('extra_valor') or 0)
+            clp_hora += monto / horas_totales
+
+    alojamientos_activos = _alojamientos_activos_para_filtro(calendario_ids)
+    if not alojamientos_activos:
+        # Fallback defensivo si no hay configuración cargada (p. ej. tests
+        # con catálogo vacío): inferir alojamientos desde las reservas.
+        alojamientos_activos = {
+            (ev.get('alojamiento_id') or ev.get('calendario_id') or '__legacy__')
+            for ev in (all_events or [])
+            if isinstance(ev, dict)
+            and ev.get('estado') == 'reservado'
+            and ev.get('source') != 'arriendo'
+            and _pertenece_al_filtro(ev)
+        }
+
+    capacidad = dias_en_mes * len(alojamientos_activos)
+    if capacidad > 0:
+        ocupacion = min(100, round(len(ocupados) / capacidad * 100))
+    else:
+        ocupacion = 0
+
+    return {
+        'total_reservas': total_reservas,
+        'proximas': proximas,
+        'ocupacion': ocupacion,
+        'clp_hora': round(clp_hora, 1),
+    }
+
+
 def get_audit_info() -> dict:
     """Obtiene info de auditoría del request."""
     try:
@@ -666,6 +808,8 @@ def get_month_calendar(year: int, month: int, include_events: bool = False,
         result['ingresos_por_calendario'] = _calcular_ingresos_por_calendario(all_events, year, month)
         # v3.12.0: subtotales por alojamiento (Airbnb + Booking juntos)
         result['ingresos_por_alojamiento'] = _calcular_ingresos_por_alojamiento(all_events, year, month)
+        # Widgets del calendario: ocupación real y CLP/HRS de hoy
+        result['stats'] = _calcular_estadisticas_mes(all_events, year, month, calendario_ids)
 
     return result
 
@@ -1586,6 +1730,63 @@ def _gastos_anuales_por_alojamiento(year: int, alojamiento_ids: list) -> dict:
     return totales
 
 
+def _gastos_anuales_por_alojamiento_desde_detalle(
+    mapa: dict, alojamiento_ids: list, por_calendario: dict
+) -> dict:
+    """Gastos anuales por alojamiento a partir del detalle ya agregado.
+
+    Misma regla que `_gastos_anuales_por_alojamiento` (suma los calendarios
+    del alojamiento; Paraíso incluye docs legacy) pero sin consultar Mongo.
+    """
+    totales: dict = {}
+    por_calendario = por_calendario or {}
+    for aid in (alojamiento_ids or []):
+        if aid == '__legacy__':
+            totales[aid] = 0
+            continue
+        cids = mapa.get(aid) or [aid]
+        total = 0
+        for cid in cids:
+            total += por_calendario.get(cid, 0) or 0
+            if cid == PARAISO_CALENDARIO_ID:
+                total += por_calendario.get('__legacy__', 0) or 0
+        totales[aid] = total
+    return totales
+
+
+def _obtener_gastos_detalle_anios(anios: list) -> dict | None:
+    """Intenta leer gastos en una sola pasada; None si el servicio no lo soporta.
+
+    Devuelve None también con servicios mockeados que no implementan el
+    método nuevo, para conservar el fallback a `obtener_gastos_agregados_anio`.
+    """
+    try:
+        fn = getattr(db_service, 'obtener_gastos_detalle_anios', None)
+        if callable(fn):
+            detalle = fn(sorted(set(anios)))
+            if isinstance(detalle, dict):
+                return detalle
+    except Exception:
+        pass
+    return None
+
+
+def _gastos_ranking_anual(year: int, alojamiento_ids: list) -> tuple[dict, dict]:
+    """(gastos por mes, gastos reales por alojamiento) para un año."""
+    detalle = _obtener_gastos_detalle_anios([year])
+    d_year = detalle.get(year) if isinstance(detalle, dict) else None
+    if isinstance(d_year, dict) and isinstance(d_year.get('por_mes'), dict):
+        mapa = _mapa_alojamiento_calendarios()
+        gastos_reales = _gastos_anuales_por_alojamiento_desde_detalle(
+            mapa, alojamiento_ids, d_year.get('por_calendario') or {}
+        )
+        return d_year.get('por_mes') or {}, gastos_reales
+    # Fallback (tests/mocks o DB sin el método optimizado)
+    gastos_por_mes = db_service.obtener_gastos_agregados_anio(year)
+    gastos_reales = _gastos_anuales_por_alojamiento(year, alojamiento_ids)
+    return gastos_por_mes, gastos_reales
+
+
 def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anuales_por_cal: dict | None = None) -> dict:
     """Top15 anual por ingresos brutos (arriendo+tinaja) agrupado por alojamiento.
 
@@ -1684,14 +1885,49 @@ def _ranking_anual(year: int, all_events: list, gastos_por_mes: dict, gastos_anu
     clientes = [{'cliente': k, 'arriendo': v['arriendo'], 'extras': v['extras'], 'ingresos': v['arriendo'] + v['extras'],
                  'reservas': v['reservas']}
                 for k, v in cli.items()]
+    total_bruto = sum((c.get('ingresos', 0) or 0) for c in calendarios)
+    total_gastos = sum((c.get('gastos', 0) or 0) for c in calendarios)
     meses_top = sorted(meses, key=lambda x: x['neto'], reverse=True)[:15]
     cal_top = sorted(calendarios, key=lambda x: x['neto'], reverse=True)[:15]
     cli_top = sorted(clientes, key=lambda x: x['ingresos'], reverse=True)[:15]
-    return {'meses_top': meses_top, 'calendarios_top': cal_top, 'clientes_top': cli_top}
+    return {
+        'meses_top': meses_top,
+        'calendarios_top': cal_top,
+        'clientes_top': cli_top,
+        'totales_alojamientos': {
+            'bruto': total_bruto,
+            'gastos': total_gastos,
+            'neto': total_bruto - total_gastos,
+        },
+    }
+
+
+def _eventos_para_ranking() -> list:
+    """Eventos de reservas con proyección ligera (solo campos del ranking)."""
+    try:
+        return list(db_service.obtener_eventos_formato_ical(ligero=True) or [])
+    except TypeError:
+        # Compatibilidad con mocks/fakes que no aceptan el parámetro nuevo
+        return list(db_service.obtener_eventos_formato_ical() or [])
+    except Exception:
+        return []
 
 
 def _pagos_arriendo_anio(year: int) -> list:
-    """Pagos de arriendo con alias de un año completo (12 queries). Retorna [] si no aplica."""
+    """Pagos de arriendo con alias de un año completo.
+
+    Usa `obtener_pagos_arriendo_anio` (1 lectura BCI + 1 mapa de alias). Si el
+    servicio no lo implementa (mocks de tests antiguos), cae a 12 llamadas
+    mensuales para mantener compatibilidad.
+    """
+    try:
+        fn_anio = getattr(db_service, 'obtener_pagos_arriendo_anio', None)
+        if callable(fn_anio):
+            res = fn_anio(year)
+            if isinstance(res, list):
+                return res
+    except Exception:
+        pass
     try:
         fn = getattr(db_service, 'obtener_pagos_arriendo_mes', None)
         if not callable(fn):
@@ -1706,6 +1942,22 @@ def _pagos_arriendo_anio(year: int) -> list:
         return []
 
 
+def _pagos_arriendo_global(anios: list) -> list:
+    """Pagos de arriendo para el ranking global en una sola lectura si se puede."""
+    try:
+        fn_todos = getattr(db_service, 'obtener_pagos_arriendo_todos', None)
+        if callable(fn_todos):
+            res = fn_todos()
+            if isinstance(res, list):
+                return res
+    except Exception:
+        pass
+    pagos = []
+    for y in sorted(anios or []):
+        pagos.extend(_pagos_arriendo_anio(y))
+    return pagos
+
+
 @app.route('/api/ranking')
 @login_required
 def api_ranking():
@@ -1715,16 +1967,15 @@ def api_ranking():
         year = _hoy_local().year
     if not 1 <= year <= 9999:
         return jsonify({'error': 'Año inválido'}), 400
-    all_events = db_service.obtener_eventos_formato_ical()
+    all_events = _eventos_para_ranking()
     pagos_anio = _pagos_arriendo_anio(year)
     if pagos_anio:
-        all_events = list(all_events) + pagos_anio
-    gastos_por_mes = db_service.obtener_gastos_agregados_anio(year)
+        all_events.extend(pagos_anio)
     claves_del_anio = {
         ev.get('alojamiento_id') or ev.get('calendario_id') or '__legacy__'
-        for ev in (all_events or [])
+        for ev in all_events
     }
-    gastos_reales = _gastos_anuales_por_alojamiento(year, sorted(claves_del_anio))
+    gastos_por_mes, gastos_reales = _gastos_ranking_anual(year, sorted(claves_del_anio))
     data = _ranking_anual(year, all_events, gastos_por_mes, gastos_reales)
     return jsonify({'year': year, **data})
 
@@ -1733,7 +1984,7 @@ def api_ranking():
 @login_required
 def api_ranking_global():
     """API: ranking global todos los años top15 meses + establecimientos."""
-    all_events = db_service.obtener_eventos_formato_ical() or []
+    all_events = _eventos_para_ranking()
     hoy = _hoy_local().year
     anios = set()
     for ev in all_events:
@@ -1744,9 +1995,14 @@ def api_ranking_global():
         except Exception:
             pass
     anios.add(hoy)
-    # Pagos de arriendo por año candidato (cubre años solo-pagos recientes)
-    for y in sorted(anios):
-        for p in _pagos_arriendo_anio(y):
+    # Pagos de arriendo en una sola pasada (o fallback por año)
+    pagos_todos = _pagos_arriendo_global(sorted(anios))
+    for p in pagos_todos:
+        try:
+            anio_pago = int((p.get('start') or '')[:4])
+        except Exception:
+            continue
+        if anio_pago in anios:
             all_events.append(p)
     # Re-derivar años por si los pagos aportaron uno nuevo
     anios = set()
@@ -1759,19 +2015,32 @@ def api_ranking_global():
             pass
     if not anios:
         anios = {hoy}
+
+    anios_ordenados = sorted(anios)
+    detalle_gastos = _obtener_gastos_detalle_anios(anios_ordenados)
+    mapa_gastos = None
+    if isinstance(detalle_gastos, dict):
+        mapa_gastos = _mapa_alojamiento_calendarios()
     meses_all = []
     est: dict = {}
-    for y in sorted(anios):
-        try:
-            gastos = db_service.obtener_gastos_agregados_anio(y)
-        except Exception:
-            gastos = {}
+    for y in anios_ordenados:
         cals_y = {
             ev.get('alojamiento_id') or ev.get('calendario_id') or '__legacy__'
-            for ev in (all_events or [])
+            for ev in all_events
             if (ev.get('start') or '')[:4] == str(y)
         }
-        reales_y = _gastos_anuales_por_alojamiento(y, sorted(cals_y))
+        d_y = detalle_gastos.get(y) if isinstance(detalle_gastos, dict) else None
+        if isinstance(d_y, dict) and isinstance(d_y.get('por_mes'), dict):
+            gastos = d_y.get('por_mes') or {}
+            reales_y = _gastos_anuales_por_alojamiento_desde_detalle(
+                mapa_gastos or {}, sorted(cals_y), d_y.get('por_calendario') or {}
+            )
+        else:
+            try:
+                gastos = db_service.obtener_gastos_agregados_anio(y)
+            except Exception:
+                gastos = {}
+            reales_y = _gastos_anuales_por_alojamiento(y, sorted(cals_y))
         d = _ranking_anual(y, all_events, gastos or {}, reales_y)
         meses_all.extend(d.get('meses_top', []))
         for c in d.get('calendarios_top', []):
@@ -1791,8 +2060,18 @@ def api_ranking_global():
         'nombre': v['nombre'], 'ingresos': v['ingresos'],
         'gastos': v['gastos'], 'neto': v['ingresos'] - v['gastos'],
     } for k, v in est.items()]
+    total_bruto = sum((e.get('ingresos', 0) or 0) for e in establecimientos)
+    total_gastos = sum((e.get('gastos', 0) or 0) for e in establecimientos)
     establecimientos_top = sorted(establecimientos, key=lambda x: x['neto'], reverse=True)[:15]
-    return jsonify({'meses_top': meses_top, 'establecimientos_top': establecimientos_top})
+    return jsonify({
+        'meses_top': meses_top,
+        'establecimientos_top': establecimientos_top,
+        'totales_alojamientos': {
+            'bruto': total_bruto,
+            'gastos': total_gastos,
+            'neto': total_bruto - total_gastos,
+        },
+    })
 
 
 @app.route('/api/estadisticas-total-mes')
@@ -2096,6 +2375,7 @@ def api_calendarios_crear():
         return jsonify(resultado), 400
     slug = resultado['calendario_id']
 
+    _invalidar_cache_metadatos()
     obtener_todos_calendarios()  # refresca memoria (fetch/validación/filtros)
     respuesta = {"success": True, **resultado}
     respuesta["sync"] = _sincronizar_calendario_dinamico(slug)
@@ -2145,6 +2425,7 @@ def api_calendarios_editar(calendario_id):
     if not resultado.get('success'):
         return jsonify(resultado), 400
 
+    _invalidar_cache_metadatos()
     obtener_todos_calendarios()
     respuesta = {"success": True, **resultado}
     respuesta["sync"] = _sincronizar_calendario_dinamico(slug)
@@ -2183,6 +2464,7 @@ def api_calendarios_eliminar(calendario_id):
     ok = db_service.eliminar_calendario(slug)
     if not ok:
         return jsonify({"success": False, "error": "Calendario no encontrado"}), 404
+    _invalidar_cache_metadatos()
     obtener_todos_calendarios()
     return jsonify({"success": True, "calendario_id": slug})
 
@@ -2221,6 +2503,7 @@ def api_alojamientos_crear():
     resultado = db_service.guardar_alojamiento(campos)
     if not resultado.get('success'):
         return jsonify(resultado), 400
+    _invalidar_cache_metadatos()
     return jsonify({"success": True, **resultado,
                     "alojamiento": {
                         "alojamiento_id": resultado.get('alojamiento_id'),
@@ -2244,6 +2527,7 @@ def api_alojamientos_editar(alojamiento_id):
     resultado = db_service.guardar_alojamiento(campos, alojamiento_id=aid)
     if not resultado.get('success'):
         return jsonify(resultado), 400
+    _invalidar_cache_metadatos()
     return jsonify({"success": True, **resultado})
 
 
@@ -2269,6 +2553,7 @@ def api_alojamientos_eliminar(alojamiento_id):
     ok = db_service.eliminar_alojamiento(aid)
     if not ok:
         return jsonify({"success": False, "error": "Alojamiento no encontrado"}), 404
+    _invalidar_cache_metadatos()
     return jsonify({"success": True, "alojamiento_id": aid})
 
 
